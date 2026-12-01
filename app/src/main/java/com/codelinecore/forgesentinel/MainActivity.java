@@ -281,13 +281,10 @@ public class MainActivity extends Activity {
     }
 
     private void buildTabBar(LinearLayout root) {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        hsv.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
-
-        LinearLayout bar = UiTheme.horizontal(this);
+        LinearLayout container = UiTheme.vertical(this);
+        container.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
         int p = UiTheme.dp(this, 4);
-        bar.setPadding(p, p, p, p);
+        container.setPadding(p, p, p, p);
 
         tabOverviewBtn = createTabButton("Overview", () -> selectTab(Tab.OVERVIEW));
         tabOptimizeBtn = createTabButton("Optimize", () -> selectTab(Tab.OPTIMIZE));
@@ -296,15 +293,19 @@ public class MainActivity extends Activity {
         tabSecurityBtn = createTabButton("Security", () -> selectTab(Tab.SECURITY));
         tabHardwareBtn = createTabButton("Hardware", () -> selectTab(Tab.HARDWARE));
 
-        bar.addView(tabOverviewBtn, scrollTabParams());
-        bar.addView(tabOptimizeBtn, scrollTabParams());
-        bar.addView(tabBackupBtn, scrollTabParams());
-        bar.addView(tabToolsBtn, scrollTabParams());
-        bar.addView(tabSecurityBtn, scrollTabParams());
-        bar.addView(tabHardwareBtn, scrollTabParams());
+        LinearLayout row1 = UiTheme.horizontal(this);
+        row1.addView(tabOverviewBtn, tabParams());
+        row1.addView(tabOptimizeBtn, tabParams());
+        row1.addView(tabBackupBtn, tabParams());
 
-        hsv.addView(bar);
-        UiTheme.add(this, root, hsv, 14);
+        LinearLayout row2 = UiTheme.horizontal(this);
+        row2.addView(tabToolsBtn, tabParams());
+        row2.addView(tabSecurityBtn, tabParams());
+        row2.addView(tabHardwareBtn, tabParams());
+
+        UiTheme.add(this, container, row1, 4);
+        UiTheme.add(this, container, row2, 0);
+        UiTheme.add(this, root, container, 14);
     }
 
     private Button createTabButton(String label, Runnable onClick) {
@@ -312,19 +313,9 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setText(label);
         b.setTextSize(12);
-        b.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 6), UiTheme.dp(this, 12), UiTheme.dp(this, 6));
+        b.setPadding(0, UiTheme.dp(this, 6), 0, UiTheme.dp(this, 6));
         b.setOnClickListener(v -> onClick.run());
         return b;
-    }
-
-    private LinearLayout.LayoutParams scrollTabParams() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        int m = UiTheme.dp(this, 2);
-        lp.setMargins(m, 0, m, 0);
-        return lp;
     }
 
     private LinearLayout.LayoutParams tabParams() {
@@ -364,6 +355,8 @@ public class MainActivity extends Activity {
 
     private void buildOverviewPane(LinearLayout pane) {
         UiTheme.add(this, pane, UiTheme.text(this, "Device overview", 22, UiTheme.TEXT_PRIMARY, true), 10);
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Open Security & Anti-Theft Guard →",
+                () -> selectTab(Tab.SECURITY)), 12);
 
         memBar = UiTheme.meter(this);
         memBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
