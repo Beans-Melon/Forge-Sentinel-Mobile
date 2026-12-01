@@ -1,0 +1,175 @@
+package com.codelinecore.forgesentinel;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.view.View;
+import android.view.animation.LinearInterpolator;
+
+/**
+ * Custom 32-segment Forge Sentinel progress view with stacked color-coded bars
+ * (idle slate, pulsing Forge Orange active segments, emerald completed segments)
+ * and smooth 60fps shimmer animation.
+ */
+public class SegmentProgressView extends View {
+    static final int SEGMENT_COUNT = 32;
+
+    static final int STATE_IDLE = 0;
+    static final int STATE_ACTIVE = 1;
+    static final int STATE_DONE = 2;
+    static final int STATE_ERROR = 3;
+
+    private final float[] progress = new float[SEGMENT_COUNT];
+    private final int[] states = new int[SEGMENT_COUNT];
+
+    private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pulsePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint donePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint errorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rect = new RectF();
+
+    private float animPhase = 0f;
+    private ValueAnimator animator;
+
+    public SegmentProgressView(Context context) {
+        super(context);
+        trackPaint.setColor(0xFF232732);
+        activePaint.setColor(UiTheme.ORANGE);
+        pulsePaint.setColor(0xFFFF9E44);
+        donePaint.setColor(UiTheme.GREEN);
+        errorPaint.setColor(UiTheme.RED);
+    }
+
+    public void reset() {
+        for (int i = 0; i < SEGMENT_COUNT; i++) {
+            progress[i] = 0f;
+            states[i] = STATE_IDLE;
+        }
+        stopAnimation();
+        invalidate();
+    }
+
+    public void updateSegments(float[] segProgress, int[] segStates) {
+        boolean anyActive = false;
+        for (int i = 0; i < SEGMENT_COUNT; i++) {
+            if (segProgress != null && i < segProgress.length) {
+                progress[i] = Math.max(0f, Math.min(1f, segProgress[i]));
+            }
+            if (segStates != null && i < segStates.length) {
+                states[i] = segStates[i];
+                if (segStates[i] == STATE_ACTIVE) {
+                    anyActive = true;
+                }
+            }
+        }
+        if (anyActive) {
+            startAnimation();
+        } else {
+            stopAnimation();
+        }
+        invalidate();
+    }
+
+    public void setOverallPercent(int percent) {
+        float scaled = (Math.max(0, Math.min(100, percent)) / 100f) * SEGMENT_COUNT;
+        boolean anyActive = percent > 0 && percent < 100;
+        for (int i = 0; i < SEGMENT_COUNT; i++) {
+            if (scaled >= i + 1) {
+                progress[i] = 1f;
+                states[i] = STATE_DONE;
+            } else if (scaled > i) {
+                progress[i] = scaled - i;
+                states[i] = STATE_ACTIVE;
+                anyActive = true;
+            } else {
+                progress[i] = 0f;
+                states[i] = STATE_IDLE;
+            }
+        }
+        if (anyActive) {
+            startAnimation();
+        } else {
+            stopAnimation();
+        }
+        invalidate();
+    }
+
+    private void startAnimation() {
+        if (animator != null && animator.isRunning()) return;
+        animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(900);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.addUpdateListener(a -> {
+            animPhase = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        animator.start();
+    }
+
+    private void stopAnimation() {
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopAnimation();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int desiredH = UiTheme.dp(getContext(), 44);
+        int w = MeasureSpec.getSize(widthMeasureSpec);
+        setMeasuredDimension(w, resolveSize(desiredH, heightMeasureSpec));
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        float w = getWidth();
+        float h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        // 2 stacked rows of 16 segments each = 32 crisp segments with animated pulse
+        int cols = 16;
+        int rows = 2;
+        float gapX = UiTheme.dp(getContext(), 3);
+        float gapY = UiTheme.dp(getContext(), 4);
+        float cellW = (w - gapX * (cols - 1)) / cols;
+        float cellH = (h - gapY * (rows - 1)) / rows;
+        float radius = UiTheme.dp(getContext(), 3);
+
+        for (int i = 0; i < SEGMENT_COUNT; i++) {
+            int row = i / cols;
+            int col = i % cols;
+            float left = col * (cellW + gapX);
+            float top = row * (cellH + gapY);
+            float right = left + cellW;
+            float bottom = top + cellH;
+
+            rect.set(left, top, right, bottom);
+            canvas.drawRoundRect(rect, radius, radius, trackPaint);
+
+            int state = states[i];
+            float p = progress[i];
+            if (state == STATE_DONE) {
+                canvas.drawRoundRect(rect, radius, radius, donePaint);
+            } else if (state == STATE_ERROR) {
+                canvas.drawRoundRect(rect, radius, radius, errorPaint);
+            } else if (state == STATE_ACTIVE || p > 0f) {
+                float fillH = Math.max(cellH * 0.25f, cellH * p);
+                rect.set(left, bottom - fillH, right, bottom);
+                float wave = (float) (0.5 + 0.5 * Math.sin((animPhase * 2.0 * Math.PI) + (i * 0.45)));
+                Paint pnt = wave > 0.55f ? pulsePaint : activePaint;
+                canvas.drawRoundRect(rect, radius, radius, pnt);
+            }
+        }
+    }
+}
