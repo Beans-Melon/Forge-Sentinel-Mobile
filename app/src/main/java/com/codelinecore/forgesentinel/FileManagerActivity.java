@@ -298,23 +298,46 @@ public class FileManagerActivity extends Activity {
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) return "IMG";
         if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".mov")) return "VID";
         if (lower.endsWith(".apk")) return "APK";
+        if (lower.endsWith(".torrent")) return "TOR";
         if (lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z")) return "ZIP";
         if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".json") || lower.endsWith(".log") || lower.endsWith(".csv")) return "TXT";
         return "FILE";
     }
 
     private void showFileActions(File file) {
-        String[] opts = {
-                "Edit in Text Editor",
-                "Convert text → PDF (save here)",
-                "Duplicate file here",
-                "Compute SHA-256 / MD5",
-                "Rename",
-                "Delete"
-        };
+        boolean isTorrent = file.getName().toLowerCase(Locale.US).endsWith(".torrent");
+        String[] opts = isTorrent
+                ? new String[]{
+                        "Inspect / Open Torrent (Magnet)",
+                        "Compute SHA-256 / MD5",
+                        "Rename",
+                        "Delete"
+                }
+                : new String[]{
+                        "Edit in Text Editor",
+                        "Convert text → PDF (save here)",
+                        "Duplicate file here",
+                        "Compute SHA-256 / MD5",
+                        "Rename",
+                        "Delete"
+                };
         new AlertDialog.Builder(this)
                 .setTitle(file.getName())
                 .setItems(opts, (d, which) -> {
+                    if (isTorrent) {
+                        if (which == 0) inspectTorrent(file);
+                        else if (which == 1) computeHash(file);
+                        else if (which == 2) {
+                            promptName("Rename file", file.getName(), newName -> {
+                                File dest = new File(file.getParentFile(), newName);
+                                if (file.renameTo(dest)) renderDirectory();
+                                else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
+                            });
+                        } else if (which == 3) {
+                            confirmDeleteFile(file);
+                        }
+                        return;
+                    }
                     if (which == 0) {
                         openEditor(file);
                     } else if (which == 1) {
@@ -330,21 +353,56 @@ public class FileManagerActivity extends Activity {
                             else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
                         });
                     } else if (which == 5) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("Delete " + file.getName() + "?")
-                                .setPositiveButton("Delete", (dd, ww) -> {
-                                    if (file.delete()) {
-                                        renderDirectory();
-                                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
-                                    } else {
-                                        Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
-                                    }
-                                })
-                                .setNegativeButton("Cancel", null)
-                                .show();
+                        confirmDeleteFile(file);
                     }
                 })
                 .show();
+    }
+
+    private void confirmDeleteFile(File file) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + file.getName() + "?")
+                .setPositiveButton("Delete", (dd, ww) -> {
+                    if (file.delete()) {
+                        renderDirectory();
+                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void inspectTorrent(File file) {
+        try {
+            TorrentHelper.TorrentInfo info = TorrentHelper.parseTorrent(this, Uri.fromFile(file));
+            String msg = "Name: " + info.name
+                    + "\nSize: " + MobileTools.formatSize(info.totalBytes)
+                    + "\nFiles: " + info.fileCount
+                    + "\nInfo-Hash: " + info.infoHashHex;
+            new AlertDialog.Builder(this)
+                    .setTitle("Torrent Details")
+                    .setMessage(msg)
+                    .setPositiveButton("Open in Torrent App", (d, w) -> {
+                        if (!TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
+                            Toast.makeText(this, "No torrent client app installed. Magnet copied!", Toast.LENGTH_LONG).show();
+                            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Magnet", info.magnetUri));
+                        }
+                    })
+                    .setNeutralButton("Copy Magnet", (d, w) -> {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("Magnet", info.magnetUri));
+                            Toast.makeText(this, "Magnet link copied", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not parse .torrent: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void createNewFolder() {

@@ -2,6 +2,9 @@ package com.codelinecore.forgesentinel;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -9,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -57,6 +61,7 @@ public class BrowserActivity extends Activity {
     private ProgressBar pageProgress;
     private WebView webView;
     private Button shieldBtn;
+    private Button redirectBtn;
     private Button privateBtn;
     private Button mediaBtn;
 
@@ -67,8 +72,10 @@ public class BrowserActivity extends Activity {
 
     private String pendingDownloadUrl;
     private String pendingDownloadName = "download.bin";
+    private String allowedHost = "duckduckgo.com";
     private boolean downloading;
     private boolean shieldEnabled = true;
+    private boolean redirectGuardEnabled = true;
     private boolean privateMode = false;
     private int blockedCount = 0;
 
@@ -107,11 +114,12 @@ public class BrowserActivity extends Activity {
         });
         Button reloadBtn = UiTheme.compactButton(this, "↻", () -> webView.reload());
         shieldBtn = UiTheme.compactButton(this, "Shield: ON", this::toggleShield);
+        redirectBtn = UiTheme.compactButton(this, "No-Redirect: ON", this::toggleRedirectGuard);
         privateBtn = UiTheme.compactButton(this, "Private: OFF", this::togglePrivateMode);
         mediaBtn = UiTheme.compactButton(this, "Media (0)", this::showDetectedMediaDialog);
         Button historyBtn = UiTheme.compactButton(this, "Downloads", this::showDownloadHistoryDialog);
 
-        Button[] navBtns = {closeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, privateBtn, mediaBtn, historyBtn};
+        Button[] navBtns = {closeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn, historyBtn};
         for (int i = 0; i < navBtns.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -173,7 +181,7 @@ public class BrowserActivity extends Activity {
         pageProgress.setVisibility(View.GONE);
         UiTheme.add(this, root, pageProgress, 4);
 
-        // WebView
+        // WebView (Hardened like Forge Sentinel Desktop)
         webView = new WebView(this);
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -182,8 +190,52 @@ public class BrowserActivity extends Activity {
         ws.setDisplayZoomControls(false);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setGeolocationEnabled(false);
+        ws.setSaveFormData(false);
+        ws.setSafeBrowsingEnabled(true);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setSupportMultipleWindows(true);
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return false;
+                String url = request.getUrl().toString();
+                String lower = url.toLowerCase(java.util.Locale.US);
+
+                if (lower.startsWith("magnet:")) {
+                    handleMagnetLink(url);
+                    return true;
+                }
+                if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                    blockedCount++;
+                    handler.post(() -> {
+                        shieldBtn.setText("Shield (" + blockedCount + ")");
+                        Toast.makeText(BrowserActivity.this, "Blocked external scheme redirect", Toast.LENGTH_SHORT).show();
+                    });
+                    return true;
+                }
+
+                String targetHost = request.getUrl().getHost() != null ? request.getUrl().getHost().toLowerCase(java.util.Locale.US) : "";
+                if (redirectGuardEnabled && !request.hasGesture() && !targetHost.isEmpty()
+                        && !targetHost.equals(allowedHost) && !targetHost.endsWith("." + allowedHost)) {
+                    blockedCount++;
+                    handler.post(() -> {
+                        shieldBtn.setText("Shield (" + blockedCount + ")");
+                        Toast.makeText(BrowserActivity.this, "Blocked auto-redirect to " + targetHost, Toast.LENGTH_SHORT).show();
+                    });
+                    return true;
+                }
+
+                if (request.hasGesture() && !targetHost.isEmpty()) {
+                    allowedHost = targetHost;
+                }
+                return false;
+            }
+
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 detectedMediaUrls.clear();
@@ -219,6 +271,16 @@ public class BrowserActivity extends Activity {
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                blockedCount++;
+                handler.post(() -> {
+                    shieldBtn.setText("Shield (" + blockedCount + ")");
+                    Toast.makeText(BrowserActivity.this, "Blocked popup window", Toast.LENGTH_SHORT).show();
+                });
+                return false;
+            }
+
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 if (newProgress < 100) {
@@ -261,6 +323,35 @@ public class BrowserActivity extends Activity {
         shieldEnabled = !shieldEnabled;
         shieldBtn.setText(shieldEnabled ? "Shield (" + blockedCount + ")" : "Shield: OFF");
         Toast.makeText(this, shieldEnabled ? "Tracker Shield enabled" : "Tracker Shield paused", Toast.LENGTH_SHORT).show();
+    }
+
+    private void toggleRedirectGuard() {
+        redirectGuardEnabled = !redirectGuardEnabled;
+        redirectBtn.setText(redirectGuardEnabled ? "No-Redirect: ON" : "No-Redirect: OFF");
+        Toast.makeText(this, redirectGuardEnabled ? "Anti-Redirect Guard ON" : "Anti-Redirect Guard OFF", Toast.LENGTH_SHORT).show();
+    }
+
+    private void handleMagnetLink(String magnetUrl) {
+        new AlertDialog.Builder(this)
+                .setTitle("Magnet / Torrent Link")
+                .setMessage(magnetUrl)
+                .setPositiveButton("Open in Torrent App", (d, w) -> {
+                    if (!TorrentHelper.openMagnetInClient(this, magnetUrl)) {
+                        Toast.makeText(this, "No torrent client app installed on this device. Magnet copied instead.", Toast.LENGTH_LONG).show();
+                        copyText("Magnet Link", magnetUrl);
+                    }
+                })
+                .setNeutralButton("Copy Magnet", (d, w) -> copyText("Magnet Link", magnetUrl))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void copyText(String label, String text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText(label, text));
+            Toast.makeText(this, label + " copied to clipboard", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void togglePrivateMode() {
@@ -388,13 +479,26 @@ public class BrowserActivity extends Activity {
                 new AlertDialog.Builder(this)
                         .setTitle("Link Safety Warning")
                         .setMessage(warning + "\n\nURL: " + target)
-                        .setPositiveButton("Open anyway", (d, w) -> webView.loadUrl(target))
+                        .setPositiveButton("Open anyway", (d, w) -> {
+                            updateAllowedHost(target);
+                            webView.loadUrl(target);
+                        })
                         .setNegativeButton("Cancel", null)
                         .show();
                 return;
             }
         }
+        updateAllowedHost(target);
         webView.loadUrl(target);
+    }
+
+    private void updateAllowedHost(String url) {
+        try {
+            String h = Uri.parse(url).getHost();
+            if (h != null && !h.isEmpty()) {
+                allowedHost = h.toLowerCase(java.util.Locale.US);
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -433,9 +537,36 @@ public class BrowserActivity extends Activity {
                             downloadCancelBtn.setVisibility(View.GONE);
                             downloadStatus.setText(summary);
                             Toast.makeText(BrowserActivity.this, summary, Toast.LENGTH_LONG).show();
+                            if (success && fileName.toLowerCase(java.util.Locale.US).endsWith(".torrent")) {
+                                showTorrentReadyDialog(outputUri);
+                            }
                         });
                     }
                 }));
+    }
+
+    private void showTorrentReadyDialog(Uri torrentUri) {
+        try {
+            TorrentHelper.TorrentInfo info = TorrentHelper.parseTorrent(this, torrentUri);
+            String msg = "Name: " + info.name
+                    + "\nSize: " + MobileTools.formatSize(info.totalBytes)
+                    + "\nFiles: " + info.fileCount
+                    + "\nInfo-Hash: " + info.infoHashHex;
+            new AlertDialog.Builder(this)
+                    .setTitle("Torrent Ready")
+                    .setMessage(msg)
+                    .setPositiveButton("Open in Torrent App", (d, w) -> {
+                        if (!TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
+                            Toast.makeText(this, "No torrent client app installed. Magnet link copied!", Toast.LENGTH_LONG).show();
+                            copyText("Magnet Link", info.magnetUri);
+                        }
+                    })
+                    .setNeutralButton("Copy Magnet", (d, w) -> copyText("Magnet Link", info.magnetUri))
+                    .setNegativeButton("Close", null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Saved .torrent file", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
