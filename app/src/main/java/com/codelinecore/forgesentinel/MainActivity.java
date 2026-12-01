@@ -170,6 +170,9 @@ public class MainActivity extends Activity {
     private TextView toolsNetworkBody;
     private TextView toolsLatencyText;
     private TextView toolsLargeFilesBody;
+    private TextView lanSyncBadge;
+    private TextView lanSyncStatus;
+    private Button lanSyncToggleBtn;
 
     // Security views
     private LinearLayout rootContentView;
@@ -489,7 +492,15 @@ public class MainActivity extends Activity {
 
         UiTheme.add(this, pane, UiTheme.primaryButton(this, "Trim memory & rescan apps", this::optimizeMemoryAndRescan), 8);
         UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Android All Apps settings",
-                () -> openSetting(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)), 12);
+                () -> openSetting(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)), 10);
+
+        LinearLayout optCard = UiTheme.card(this);
+        UiTheme.add(this, optCard, UiTheme.text(this, "STORAGE & USAGE OPTIMIZER", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, optCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Find Duplicate Files", this::scanDuplicatesDialog),
+                UiTheme.compactButton(this, "Clean Temp & Empty", this::scanAndCleanJunkDialog)), 8);
+        UiTheme.add(this, optCard, UiTheme.compactButton(this, "App Screen-Time Today (Usage Insights)", this::showAppUsageDialog), 0);
+        UiTheme.add(this, pane, optCard, 12);
 
         LinearLayout filterBar = UiTheme.horizontal(this);
         filterBar.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
@@ -668,7 +679,18 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, largeCard, 10);
 
         LinearLayout sysCard = UiTheme.card(this);
-        UiTheme.add(this, sysCard, UiTheme.text(this, "SYSTEM SHORTCUTS", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, sysCard, UiTheme.text(this, "WINDOWS ↔ MOBILE COMPANION SYNC", 12, UiTheme.TEXT_MUTED, true), 6);
+        LinearLayout lanHdr = UiTheme.horizontal(this);
+        TextView lanTitle = UiTheme.text(this, "Local Wi-Fi Server (Port " + LanSyncService.PORT + ")", 14, UiTheme.TEXT_PRIMARY, true);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lanHdr.addView(lanTitle, lLp);
+        lanSyncBadge = UiTheme.badge(this, "OFF", UiTheme.TEXT_MUTED);
+        lanHdr.addView(lanSyncBadge);
+        UiTheme.add(this, sysCard, lanHdr, 6);
+        lanSyncStatus = UiTheme.text(this, "Start to pair with Forge Sentinel (Windows) over local Wi-Fi.", 12, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, sysCard, lanSyncStatus, 8);
+        lanSyncToggleBtn = UiTheme.primaryButton(this, "Start Wi-Fi Companion", this::toggleLanSync);
+        UiTheme.add(this, sysCard, lanSyncToggleBtn, 8);
         UiTheme.add(this, sysCard, UiTheme.row2(this,
                 UiTheme.compactButton(this, "Developer options", () -> openSetting(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)),
                 UiTheme.compactButton(this, "Date & time", () -> openSetting(Settings.ACTION_DATE_SETTINGS))), 0);
@@ -718,7 +740,19 @@ public class MainActivity extends Activity {
             IntruderConfig.setGuardEnabled(this, checked);
             refreshIntruderUi();
         });
-        UiTheme.add(this, guardCard, guardCb, 8);
+        UiTheme.add(this, guardCard, guardCb, 4);
+
+        CheckBox simCb = new CheckBox(this);
+        simCb.setText("Alert if SIM card is swapped on reboot");
+        simCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        simCb.setTextSize(13);
+        simCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        simCb.setChecked(IntruderConfig.isSimWatchEnabled(this));
+        simCb.setOnCheckedChangeListener((v, checked) -> {
+            IntruderConfig.setSimWatchEnabled(this, checked);
+            Toast.makeText(this, checked ? "SIM-swap watch armed" : "SIM-swap watch disabled", Toast.LENGTH_SHORT).show();
+        });
+        UiTheme.add(this, guardCard, simCb, 8);
 
         intruderAdminBtn = UiTheme.primaryButton(this, "Activate Device Admin (Watch Unlock)", this::requestIntruderAdmin);
         UiTheme.add(this, guardCard, intruderAdminBtn, 8);
@@ -732,8 +766,9 @@ public class MainActivity extends Activity {
                 UiTheme.compactButton(this, "Loud Alarm Beep", this::toggleLoudBeep),
                 UiTheme.compactButton(this, "Lock Phone Now", this::triggerPhoneLockdown)), 8);
         UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "Test Capture", this::triggerTestIntruderCapture),
-                UiTheme.secondaryButton(this, "Evidence Log", this::showIntruderEvidenceDialog)), 0);
+                UiTheme.compactButton(this, "Link Safety Scanner", this::showLinkSafetyDialog),
+                UiTheme.compactButton(this, "Evidence Log", this::showIntruderEvidenceDialog)), 8);
+        UiTheme.add(this, guardCard, UiTheme.primaryButton(this, "Test Intruder Capture now", this::triggerTestIntruderCapture), 0);
         UiTheme.add(this, pane, guardCard, 14);
 
         UiTheme.add(this, pane, UiTheme.text(this, "Security posture audit", 22, UiTheme.TEXT_PRIMARY, true), 10);
@@ -2237,9 +2272,51 @@ public class MainActivity extends Activity {
                     File dir = events.get(which);
                     File report = new File(dir, "report.txt");
                     String msg = report.exists() ? readFileTextSafe(report) : ("Folder: " + dir.getAbsolutePath());
+
+                    ScrollView sv = new ScrollView(this);
+                    LinearLayout box = UiTheme.vertical(this);
+                    int p = UiTheme.dp(this, 14);
+                    box.setPadding(p, p, p, p);
+                    box.setBackgroundColor(UiTheme.BG);
+                    UiTheme.add(this, box, UiTheme.text(this, msg, 12, UiTheme.TEXT_PRIMARY, false), 10);
+
+                    String[] photoNames = {"front.jpg", "rear.jpg"};
+                    for (String pn : photoNames) {
+                        File pf = new File(dir, pn);
+                        if (pf.exists() && pf.length() > 0) {
+                            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(pf.getAbsolutePath());
+                            if (bmp != null) {
+                                UiTheme.add(this, box, UiTheme.text(this, pn, 11, UiTheme.ORANGE, true), 4);
+                                ImageView iv = new ImageView(this);
+                                iv.setImageBitmap(bmp);
+                                iv.setAdjustViewBounds(true);
+                                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                                LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(this, 180));
+                                iLp.bottomMargin = UiTheme.dp(this, 8);
+                                box.addView(iv, iLp);
+                            }
+                        }
+                    }
+                    File vid = new File(dir, "video_5s.mp4");
+                    if (vid.exists() && vid.length() > 0) {
+                        UiTheme.add(this, box, UiTheme.primaryButton(this, "Play 5s Video (video_5s.mp4)", () -> {
+                            try {
+                                Intent play = new Intent(Intent.ACTION_VIEW);
+                                Uri vUri = ApkFileProvider.uriForEvidenceFile(getPackageName(), dir.getName(), "video_5s.mp4");
+                                play.setDataAndType(vUri, "video/mp4");
+                                play.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                startActivity(play);
+                            } catch (Exception e) {
+                                Toast.makeText(this, "No video player available", Toast.LENGTH_SHORT).show();
+                            }
+                        }), 4);
+                    }
+                    sv.addView(box);
+
                     new AlertDialog.Builder(this)
                             .setTitle("Event " + dir.getName())
-                            .setMessage(msg)
+                            .setView(sv)
                             .setPositiveButton("Close", null)
                             .setNeutralButton("Email evidence", (dd, ww) -> emailEvidenceFolder(dir, msg))
                             .show();
@@ -2428,12 +2505,162 @@ public class MainActivity extends Activity {
                 + " · Events logged: " + events);
     }
 
+    private void scanDuplicatesDialog() {
+        if (!Environment.isExternalStorageManager()) {
+            Toast.makeText(this, "Grant 'All files access' in File Manager first to scan device duplicates.", Toast.LENGTH_LONG).show();
+            openFileManagerDialog();
+            return;
+        }
+        Toast.makeText(this, "Scanning for exact duplicate files…", Toast.LENGTH_SHORT).show();
+        backupExecutor.execute(() -> {
+            List<StorageOptimizer.DuplicateGroup> groups = StorageOptimizer.findDuplicates(Environment.getExternalStorageDirectory(), 4000);
+            long totalReclaim = 0L;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Math.min(15, groups.size()); i++) {
+                StorageOptimizer.DuplicateGroup g = groups.get(i);
+                totalReclaim += g.reclaimableBytes();
+                sb.append("• ").append(g.files.get(0).getName())
+                        .append(" (").append(g.files.size()).append(" copies, ")
+                        .append(MobileTools.formatSize(g.reclaimableBytes())).append(" extra)\n");
+            }
+            long finalReclaim = totalReclaim;
+            String msg = groups.isEmpty()
+                    ? "No exact duplicate files found."
+                    : "Found " + groups.size() + " duplicate group(s) (" + MobileTools.formatSize(finalReclaim) + " reclaimable):\n\n" + sb.toString().trim();
+            handler.post(() -> {
+                AlertDialog.Builder b = new AlertDialog.Builder(this)
+                        .setTitle("Duplicate File Finder")
+                        .setMessage(msg)
+                        .setPositiveButton("Close", null);
+                if (!groups.isEmpty()) {
+                    b.setNeutralButton("Delete duplicates (keep newest)", (d, w) -> backupExecutor.execute(() -> {
+                        long freed = StorageOptimizer.deleteDuplicatesKeepNewest(groups);
+                        handler.post(() -> Toast.makeText(this, "Freed " + MobileTools.formatSize(freed), Toast.LENGTH_LONG).show());
+                    }));
+                }
+                b.show();
+            });
+        });
+    }
+
+    private void scanAndCleanJunkDialog() {
+        if (!Environment.isExternalStorageManager()) {
+            Toast.makeText(this, "Grant 'All files access' in File Manager first to clean temp files.", Toast.LENGTH_LONG).show();
+            openFileManagerDialog();
+            return;
+        }
+        Toast.makeText(this, "Scanning for temp files & empty folders…", Toast.LENGTH_SHORT).show();
+        backupExecutor.execute(() -> {
+            StorageOptimizer.JunkReport rep = StorageOptimizer.scanJunkAndEmptyDirs(Environment.getExternalStorageDirectory());
+            String msg = "Temp / 0-byte files: " + rep.tempFiles.size()
+                    + " (" + MobileTools.formatSize(rep.tempBytes) + ")\n"
+                    + "Empty folders: " + rep.emptyDirs.size();
+            handler.post(() -> {
+                AlertDialog.Builder b = new AlertDialog.Builder(this)
+                        .setTitle("Temp & Empty Folder Cleaner")
+                        .setMessage(msg)
+                        .setPositiveButton("Close", null);
+                if (!rep.tempFiles.isEmpty() || !rep.emptyDirs.isEmpty()) {
+                    b.setNeutralButton("Clean now", (d, w) -> backupExecutor.execute(() -> {
+                        int removed = StorageOptimizer.cleanJunk(rep);
+                        handler.post(() -> Toast.makeText(this, "Removed " + removed + " item(s)", Toast.LENGTH_LONG).show());
+                    }));
+                }
+                b.show();
+            });
+        });
+    }
+
+    private void showAppUsageDialog() {
+        if (!StorageOptimizer.hasUsageStatsPermission(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Usage Access Required")
+                    .setMessage("Grant Usage Access to Forge Sentinel Mobile to see today's foreground screen-time per app.")
+                    .setPositiveButton("Open settings", (d, w) -> openSetting(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        List<StorageOptimizer.AppUsageEntry> list = StorageOptimizer.getTodayUsage(this, 20);
+        if (list.isEmpty()) {
+            Toast.makeText(this, "No app usage recorded today yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            StorageOptimizer.AppUsageEntry e = list.get(i);
+            labels[i] = e.label + " — " + e.foregroundMinutes + " min";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("App Screen-Time Today")
+                .setItems(labels, (d, which) -> openAppDetails(list.get(which).packageName))
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void toggleLanSync() {
+        if (LanSyncService.running) {
+            Intent stop = new Intent(this, LanSyncService.class);
+            stop.setAction(LanSyncService.ACTION_STOP);
+            startService(stop);
+            LanSyncService.running = false;
+            refreshLanSyncUi();
+            Toast.makeText(this, "Wi-Fi Companion stopped", Toast.LENGTH_SHORT).show();
+        } else {
+            startForegroundService(new Intent(this, LanSyncService.class));
+            LanSyncService.running = true;
+            handler.postDelayed(this::refreshLanSyncUi, 350);
+            Toast.makeText(this, "Wi-Fi Companion started", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void refreshLanSyncUi() {
+        if (lanSyncBadge == null || lanSyncToggleBtn == null) return;
+        boolean on = LanSyncService.running;
+        UiTheme.updateBadge(this, lanSyncBadge, on ? "ACTIVE" : "OFF", on ? UiTheme.GREEN : UiTheme.TEXT_MUTED);
+        lanSyncToggleBtn.setText(on ? "Stop Wi-Fi Companion" : "Start Wi-Fi Companion");
+        if (on) {
+            String url = "http://" + LanSyncService.getLocalIpAddress() + ":" + LanSyncService.PORT
+                    + "/?pin=" + LanSyncService.activePin;
+            lanSyncStatus.setText("Open on Windows PC:\n" + url);
+        } else {
+            lanSyncStatus.setText("Start to pair with Forge Sentinel (Windows) over local Wi-Fi.");
+        }
+    }
+
+    private void showLinkSafetyDialog() {
+        EditText input = new EditText(this);
+        input.setHint("Paste suspicious URL to inspect");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this)
+                .setTitle("Link Safety Scanner")
+                .setView(input)
+                .setPositiveButton("Inspect", (d, w) -> {
+                    String u = input.getText().toString().trim();
+                    String warn = BrowserShield.checkUrlSafety(u);
+                    boolean tracker = BrowserShield.isTrackerHost(u);
+                    String res = (warn == null && !tracker)
+                            ? "No obvious phishing/tracker patterns detected.\n\nURL: " + u
+                            : ((warn != null ? "⚠ " + warn + "\n" : "")
+                               + (tracker ? "⚠ Known ad/tracker domain.\n" : "")
+                               + "\nURL: " + u);
+                    new AlertDialog.Builder(this)
+                            .setTitle(warn == null && !tracker ? "Link Looks Clean" : "Link Warning")
+                            .setMessage(res)
+                            .setPositiveButton("Close", null)
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     @Override
     protected void onStart() {
         super.onStart();
         active = true;
         refreshBackgroundServiceUi();
         refreshIntruderUi();
+        refreshLanSyncUi();
         handler.removeCallbacks(tick);
         handler.post(tick);
         if (currentTab == Tab.OPTIMIZE && uninstallQueue.isEmpty()) {

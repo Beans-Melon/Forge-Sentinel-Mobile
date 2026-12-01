@@ -120,6 +120,32 @@ final class IntruderConfig {
         prefs(ctx).edit().putBoolean("lockdown_active", active).apply();
     }
 
+    static boolean isSimWatchEnabled(Context ctx) {
+        return prefs(ctx).getBoolean("sim_watch", false);
+    }
+
+    static void setSimWatchEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean("sim_watch", enabled).apply();
+        if (enabled) {
+            prefs(ctx).edit().putString("sim_sig", currentSimSignature(ctx)).apply();
+        }
+    }
+
+    static String getSavedSimSignature(Context ctx) {
+        return prefs(ctx).getString("sim_sig", "");
+    }
+
+    static String currentSimSignature(Context ctx) {
+        try {
+            android.telephony.TelephonyManager tm =
+                    (android.telephony.TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return "";
+            return (tm.getSimOperator() + "|" + tm.getSimOperatorName() + "|" + tm.getSimCountryIso()).trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     static File evidenceDir(Context ctx) {
         File dir = new File(ctx.getFilesDir(), "intruder_evidence");
         if (!dir.exists()) {
