@@ -268,7 +268,7 @@ public class IntruderCaptureService extends Service {
                 }
             }, camHandler);
             latch.await(6, TimeUnit.SECONDS);
-        } catch (SecurityException | Exception ignored) {
+        } catch (Exception ignored) {
         } finally {
             if (opened[0] != null) opened[0].close();
             reader.close();
@@ -353,7 +353,7 @@ public class IntruderCaptureService extends Service {
             if (started[0]) {
                 Thread.sleep(5200);
             }
-        } catch (SecurityException | Exception ignored) {
+        } catch (Exception ignored) {
         } finally {
             try {
                 if (started[0]) recorder.stop();
