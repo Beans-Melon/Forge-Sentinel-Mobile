@@ -207,7 +207,7 @@ public class BrowserActivity extends Activity {
                 String lower = url.toLowerCase(java.util.Locale.US);
 
                 if (lower.startsWith("magnet:")) {
-                    handleMagnetLink(url);
+                    openDownloadManager(url, "Magnet Link", "application/x-bittorrent");
                     return true;
                 }
                 if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
@@ -220,7 +220,10 @@ public class BrowserActivity extends Activity {
                 }
 
                 String targetHost = request.getUrl().getHost() != null ? request.getUrl().getHost().toLowerCase(java.util.Locale.US) : "";
-                if (redirectGuardEnabled && !request.hasGesture() && !targetHost.isEmpty()
+                boolean isDownloadRedirect = lower.contains(".torrent") || lower.endsWith(".mp4")
+                        || lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".zip")
+                        || lower.endsWith(".apk") || lower.endsWith(".pdf");
+                if (redirectGuardEnabled && !request.hasGesture() && !isDownloadRedirect && !targetHost.isEmpty()
                         && !targetHost.equals(allowedHost) && !targetHost.endsWith("." + allowedHost)) {
                     blockedCount++;
                     handler.post(() -> {
@@ -405,49 +408,19 @@ public class BrowserActivity extends Activity {
     }
 
     private void showDownloadHistoryDialog() {
-        List<DownloadHistory.Entry> items = DownloadHistory.list(this);
-        if (items.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("32-Segment Download History")
-                    .setMessage("No downloads recorded yet.")
-                    .setPositiveButton("Close", null)
-                    .show();
-            return;
-        }
-        String[] labels = new String[items.size()];
-        for (int i = 0; i < items.size(); i++) {
-            DownloadHistory.Entry e = items.get(i);
-            labels[i] = (e.success ? "✓ " : "✕ ") + e.fileName + " (" + DownloadHistory.formatTimestamp(e.timestampMs) + ")\n" + e.summary;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Download History (" + items.size() + ")")
-                .setItems(labels, (d, which) -> {
-                    DownloadHistory.Entry e = items.get(which);
-                    if (e.url != null && !e.url.isEmpty()) {
-                        promptSave32Segment(e.url, e.fileName, "*/*");
-                    }
-                })
-                .setNeutralButton("Clear history", (d, w) -> DownloadHistory.clear(this))
-                .setPositiveButton("Close", null)
-                .show();
+        openDownloadManager("", "", "");
     }
 
     private void promptSave32Segment(String url, String fileName, String mimeType) {
-        if (downloading) {
-            Toast.makeText(this, "A 32-segment download is already running", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        pendingDownloadUrl = url;
-        pendingDownloadName = fileName != null && !fileName.isEmpty() ? fileName : "download.bin";
-        try {
-            Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            save.addCategory(Intent.CATEGORY_OPENABLE);
-            save.setType(mimeType != null && !mimeType.isEmpty() ? mimeType : "*/*");
-            save.putExtra(Intent.EXTRA_TITLE, pendingDownloadName);
-            startActivityForResult(save, REQ_SAVE_BROWSER_DOWNLOAD);
-        } catch (Exception e) {
-            Toast.makeText(this, "Could not open save dialog", Toast.LENGTH_SHORT).show();
-        }
+        openDownloadManager(url, fileName, mimeType);
+    }
+
+    private void openDownloadManager(String url, String fileName, String mimeType) {
+        Intent i = new Intent(this, DownloadManagerActivity.class);
+        if (url != null && !url.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_URL, url);
+        if (fileName != null && !fileName.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_FILENAME, fileName);
+        if (mimeType != null && !mimeType.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_MIME, mimeType);
+        startActivity(i);
     }
 
     private void addBookmarkChip(LinearLayout row, String label, String url) {

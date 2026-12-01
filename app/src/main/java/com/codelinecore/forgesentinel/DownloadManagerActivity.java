@@ -1,0 +1,446 @@
+package com.codelinecore.forgesentinel;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.URLUtil;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Full-window Download Manager for Forge Sentinel Mobile:
+ * manages 32-segment HTTP downloads, format selection (Auto, MP4, MP3, M4A, PDF, Torrent),
+ * download history filtering, and .torrent / magnet: client handoff.
+ */
+public class DownloadManagerActivity extends Activity {
+    static final String EXTRA_URL = "dl_url";
+    static final String EXTRA_FILENAME = "dl_filename";
+    static final String EXTRA_MIME = "dl_mime";
+    private static final int REQ_SAVE_FILE = 5201;
+
+    private enum Filter {
+        ALL, MEDIA, TORRENTS, FILES
+    }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+
+    private EditText urlInput;
+    private EditText nameInput;
+    private String selectedFormat = "Auto";
+    private final List<Button> formatButtons = new ArrayList<>();
+    private final String[] formats = {"Auto", "MP4", "MP3", "M4A", "Torrent"};
+
+    private SegmentProgressView segmentView;
+    private TextView statusText;
+    private Button startBtn;
+    private Button cancelBtn;
+
+    private Filter activeFilter = Filter.ALL;
+    private Button filterAllBtn;
+    private Button filterMediaBtn;
+    private Button filterTorrentBtn;
+    private Button filterFilesBtn;
+    private LinearLayout historyContainer;
+
+    private boolean running;
+    private String activeUrl = "";
+    private String activeName = "download.bin";
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(UiTheme.BG);
+        getWindow().setNavigationBarColor(UiTheme.BG);
+
+        LinearLayout root = UiTheme.vertical(this);
+        root.setBackgroundColor(UiTheme.BG);
+        int padH = UiTheme.dp(this, 14);
+        int padTop = UiTheme.dp(this, 12);
+        int padBot = UiTheme.dp(this, 14);
+        root.setPadding(padH, padTop, padH, padBot);
+
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                v.setPadding(padH + sys.left, padTop + sys.top, padH + sys.right, padBot + sys.bottom);
+                return insets;
+            });
+        }
+
+        // Top Bar
+        LinearLayout topBar = UiTheme.horizontal(this);
+        topBar.addView(UiTheme.compactButton(this, "← Back", this::finish));
+        TextView title = UiTheme.text(this, "  Download Manager", 18, UiTheme.TEXT_PRIMARY, true);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        topBar.addView(title, tLp);
+        topBar.addView(UiTheme.badge(this, "32-SEG", UiTheme.ORANGE));
+        UiTheme.add(this, root, topBar, 10);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout body = UiTheme.vertical(this);
+
+        // New Download & Format Card
+        LinearLayout dlCard = UiTheme.card(this);
+        UiTheme.add(this, dlCard, UiTheme.text(this, "NEW 32-SEGMENT DOWNLOAD / TORRENT", 12, UiTheme.TEXT_MUTED, true), 6);
+
+        urlInput = new EditText(this);
+        urlInput.setHint("Paste http(s):// or magnet: link");
+        urlInput.setTextColor(UiTheme.TEXT_PRIMARY);
+        urlInput.setHintTextColor(UiTheme.TEXT_MUTED);
+        urlInput.setTextSize(13);
+        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlInput.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8));
+        urlInput.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
+        UiTheme.add(this, dlCard, urlInput, 6);
+
+        nameInput = new EditText(this);
+        nameInput.setHint("File name (e.g. video.mp4, audio.mp3)");
+        nameInput.setTextColor(UiTheme.TEXT_PRIMARY);
+        nameInput.setHintTextColor(UiTheme.TEXT_MUTED);
+        nameInput.setTextSize(13);
+        nameInput.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8));
+        nameInput.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
+        UiTheme.add(this, dlCard, nameInput, 8);
+
+        UiTheme.add(this, dlCard, UiTheme.text(this, "FORMAT", 11, UiTheme.TEXT_MUTED, true), 4);
+        LinearLayout fmtRow = UiTheme.horizontal(this);
+        for (int i = 0; i < formats.length; i++) {
+            String f = formats[i];
+            Button fb = UiTheme.compactButton(this, f, () -> selectFormat(f));
+            fb.setTextSize(11);
+            formatButtons.add(fb);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
+            fmtRow.addView(fb, lp);
+        }
+        UiTheme.add(this, dlCard, fmtRow, 10);
+
+        segmentView = new SegmentProgressView(this);
+        UiTheme.add(this, dlCard, segmentView, 8);
+        statusText = UiTheme.text(this, "Ready · Select format and start download.", 12, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, dlCard, statusText, 8);
+
+        startBtn = UiTheme.primaryButton(this, "Start Download", this::onStartClick);
+        cancelBtn = UiTheme.secondaryButton(this, "Cancel", () -> cancelFlag.set(true));
+        cancelBtn.setVisibility(View.GONE);
+        UiTheme.add(this, dlCard, startBtn, 6);
+        UiTheme.add(this, dlCard, cancelBtn, 0);
+        UiTheme.add(this, body, dlCard, 12);
+
+        // History Filter Bar
+        LinearLayout filterBar = UiTheme.horizontal(this);
+        filterBar.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
+        int p = UiTheme.dp(this, 4);
+        filterBar.setPadding(p, p, p, p);
+        filterAllBtn = createFilterBtn("All", () -> setFilter(Filter.ALL));
+        filterMediaBtn = createFilterBtn("Media", () -> setFilter(Filter.MEDIA));
+        filterTorrentBtn = createFilterBtn("Torrents", () -> setFilter(Filter.TORRENTS));
+        filterFilesBtn = createFilterBtn("Files", () -> setFilter(Filter.FILES));
+        Button[] fBtns = {filterAllBtn, filterMediaBtn, filterTorrentBtn, filterFilesBtn};
+        for (int i = 0; i < fBtns.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = UiTheme.dp(this, 2);
+            filterBar.addView(fBtns[i], lp);
+        }
+        UiTheme.add(this, body, filterBar, 8);
+
+        historyContainer = UiTheme.vertical(this);
+        UiTheme.add(this, body, historyContainer, 10);
+
+        UiTheme.add(this, body, UiTheme.compactButton(this, "Clear download history", () -> {
+            DownloadHistory.clear(this);
+            renderHistory();
+        }), 0);
+
+        scroll.addView(body);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(scroll, sLp);
+        setContentView(root);
+
+        applyIncomingExtras();
+        selectFormat(selectedFormat);
+        setFilter(Filter.ALL);
+    }
+
+    private void applyIncomingExtras() {
+        Intent i = getIntent();
+        if (i == null) return;
+        String url = i.getStringExtra(EXTRA_URL);
+        String name = i.getStringExtra(EXTRA_FILENAME);
+        String mime = i.getStringExtra(EXTRA_MIME);
+        if (url != null && !url.trim().isEmpty()) {
+            urlInput.setText(url.trim());
+            String lower = url.toLowerCase(Locale.US);
+            if (lower.startsWith("magnet:") || lower.contains(".torrent")) {
+                selectedFormat = "Torrent";
+            } else if (lower.contains(".mp3") || (mime != null && mime.contains("mpeg"))) {
+                selectedFormat = "MP3";
+            } else if (lower.contains(".m4a")) {
+                selectedFormat = "M4A";
+            } else if (lower.contains(".mp4") || (mime != null && mime.contains("mp4"))) {
+                selectedFormat = "MP4";
+            }
+        }
+        if (name != null && !name.trim().isEmpty()) {
+            nameInput.setText(name.trim());
+        } else if (url != null && !url.trim().isEmpty()) {
+            nameInput.setText(URLUtil.guessFileName(url, null, mime));
+        }
+    }
+
+    private Button createFilterBtn(String label, Runnable r) {
+        Button b = UiTheme.compactButton(this, label, r);
+        b.setTextSize(12);
+        return b;
+    }
+
+    private void selectFormat(String fmt) {
+        selectedFormat = fmt;
+        for (int i = 0; i < formats.length; i++) {
+            boolean sel = formats[i].equals(fmt);
+            Button b = formatButtons.get(i);
+            b.setBackground(sel
+                    ? UiTheme.rounded(UiTheme.ORANGE, 10, this)
+                    : UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
+        }
+        String currentName = nameInput.getText().toString().trim();
+        if (!currentName.isEmpty() && !"Auto".equals(fmt) && !"Torrent".equals(fmt)) {
+            int dot = currentName.lastIndexOf('.');
+            String base = dot > 0 ? currentName.substring(0, dot) : currentName;
+            nameInput.setText(base + "." + fmt.toLowerCase(Locale.US));
+        }
+    }
+
+    private void setFilter(Filter f) {
+        activeFilter = f;
+        styleFilter(filterAllBtn, f == Filter.ALL);
+        styleFilter(filterMediaBtn, f == Filter.MEDIA);
+        styleFilter(filterTorrentBtn, f == Filter.TORRENTS);
+        styleFilter(filterFilesBtn, f == Filter.FILES);
+        renderHistory();
+    }
+
+    private void styleFilter(Button b, boolean sel) {
+        b.setBackground(sel
+                ? UiTheme.rounded(UiTheme.ORANGE, 10, this)
+                : UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 10, this));
+    }
+
+    private void onStartClick() {
+        if (running) return;
+        String url = urlInput.getText().toString().trim();
+        if (url.isEmpty()) {
+            Toast.makeText(this, "Enter a URL or magnet link", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String lower = url.toLowerCase(Locale.US);
+        if (lower.startsWith("magnet:")) {
+            DownloadHistory.add(this, "Magnet Link", url, "Magnet handoff", true);
+            renderHistory();
+            if (!TorrentHelper.openMagnetInClient(this, url)) {
+                showNoTorrentClientDialog(url);
+            }
+            return;
+        }
+        if (lower.contains("youtube.com/") || lower.contains("youtu.be/")) {
+            new AlertDialog.Builder(this)
+                    .setTitle("YouTube Adaptive Stream")
+                    .setMessage("YouTube serves adaptive/encrypted streams rather than a direct .mp4/.mp3 file URL. Paste a direct media stream URL (.mp4, .mp3, .m4a) or use FS Browser on direct media hosts.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            Toast.makeText(this, "URL must start with http://, https://, or magnet:", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        activeUrl = url;
+        String name = nameInput.getText().toString().trim();
+        if (name.isEmpty()) {
+            name = URLUtil.guessFileName(url, null, null);
+        }
+        if ("Torrent".equals(selectedFormat) && !name.toLowerCase(Locale.US).endsWith(".torrent")) {
+            name += ".torrent";
+        }
+        activeName = name;
+
+        try {
+            Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            save.addCategory(Intent.CATEGORY_OPENABLE);
+            save.setType("*/*");
+            save.putExtra(Intent.EXTRA_TITLE, activeName);
+            startActivityForResult(save, REQ_SAVE_FILE);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open save dialog", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAVE_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            run32SegmentDownload(activeUrl, activeName, data.getData());
+        }
+    }
+
+    private void run32SegmentDownload(String url, String fileName, Uri outputUri) {
+        running = true;
+        cancelFlag.set(false);
+        segmentView.reset();
+        startBtn.setEnabled(false);
+        cancelBtn.setVisibility(View.VISIBLE);
+        statusText.setText("Connecting 32 segments for " + fileName + "…");
+
+        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, cancelFlag,
+                new SegmentedDownloader.Listener() {
+                    @Override
+                    public void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec) {
+                        handler.post(() -> {
+                            segmentView.updateSegments(segProgress, segStates);
+                            String totalStr = totalBytes > 0 ? (" / " + MobileTools.formatSize(totalBytes)) : "";
+                            statusText.setText(MobileTools.formatSize(downloadedBytes) + totalStr
+                                    + " · " + MobileTools.formatSize((long) speedBytesPerSec) + "/s");
+                        });
+                    }
+
+                    @Override
+                    public void onFinished(String summary, boolean success) {
+                        DownloadHistory.add(DownloadManagerActivity.this, fileName, url, summary, success);
+                        handler.post(() -> {
+                            running = false;
+                            startBtn.setEnabled(true);
+                            cancelBtn.setVisibility(View.GONE);
+                            statusText.setText(summary);
+                            renderHistory();
+                            Toast.makeText(DownloadManagerActivity.this, summary, Toast.LENGTH_LONG).show();
+                            if (success && fileName.toLowerCase(Locale.US).endsWith(".torrent")) {
+                                handleDownloadedTorrent(outputUri);
+                            }
+                        });
+                    }
+                }));
+    }
+
+    private void handleDownloadedTorrent(Uri torrentUri) {
+        try {
+            TorrentHelper.TorrentInfo info = TorrentHelper.parseTorrent(this, torrentUri);
+            String msg = "Name: " + info.name
+                    + "\nSize: " + MobileTools.formatSize(info.totalBytes)
+                    + "\nFiles: " + info.fileCount
+                    + "\nInfo-Hash: " + info.infoHashHex;
+            new AlertDialog.Builder(this)
+                    .setTitle("Torrent Ready")
+                    .setMessage(msg)
+                    .setPositiveButton("Open in Torrent App", (d, w) -> {
+                        if (!TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
+                            showNoTorrentClientDialog(info.magnetUri);
+                        }
+                    })
+                    .setNeutralButton("Copy Magnet", (d, w) -> copyText("Magnet Link", info.magnetUri))
+                    .setNegativeButton("Close", null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Saved .torrent metadata file", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showNoTorrentClientDialog(String magnetUri) {
+        copyText("Magnet Link", magnetUri);
+        new AlertDialog.Builder(this)
+                .setTitle("No Torrent Client Installed")
+                .setMessage("Android requires a BitTorrent client app (e.g. LibreTorrent) to download peer-to-peer torrent swarms. The magnet link has been copied to your clipboard.")
+                .setPositiveButton("Install LibreTorrent (F-Droid)", (d, w) -> {
+                    Intent b = new Intent(this, BrowserActivity.class);
+                    b.putExtra(BrowserActivity.EXTRA_OPEN_URL, "https://f-droid.org/packages/org.proninyaroslav.libretorrent/");
+                    startActivity(b);
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void renderHistory() {
+        historyContainer.removeAllViews();
+        List<DownloadHistory.Entry> all = DownloadHistory.list(this);
+        List<DownloadHistory.Entry> filtered = new ArrayList<>();
+        for (DownloadHistory.Entry e : all) {
+            String n = e.fileName.toLowerCase(Locale.US);
+            String u = e.url.toLowerCase(Locale.US);
+            boolean isTorrent = n.endsWith(".torrent") || u.startsWith("magnet:");
+            boolean isMedia = n.endsWith(".mp4") || n.endsWith(".mp3") || n.endsWith(".m4a") || n.endsWith(".webm") || n.endsWith(".mkv");
+            if (activeFilter == Filter.ALL
+                    || (activeFilter == Filter.TORRENTS && isTorrent)
+                    || (activeFilter == Filter.MEDIA && isMedia)
+                    || (activeFilter == Filter.FILES && !isTorrent && !isMedia)) {
+                filtered.add(e);
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            LinearLayout card = UiTheme.card(this);
+            UiTheme.add(this, card, UiTheme.text(this, "No downloads in this category yet.", 13, UiTheme.TEXT_MUTED, false), 0);
+            UiTheme.add(this, historyContainer, card, 8);
+            return;
+        }
+
+        for (DownloadHistory.Entry e : filtered) {
+            LinearLayout card = UiTheme.card(this);
+            LinearLayout hdr = UiTheme.horizontal(this);
+            String nLower = e.fileName.toLowerCase(Locale.US);
+            String tag = (nLower.endsWith(".torrent") || e.url.toLowerCase(Locale.US).startsWith("magnet:")) ? "TOR"
+                    : (nLower.endsWith(".mp4") || nLower.endsWith(".mkv") ? "MP4"
+                    : (nLower.endsWith(".mp3") || nLower.endsWith(".m4a") ? "AUDIO" : "FILE"));
+            hdr.addView(UiTheme.badge(this, tag, e.success ? UiTheme.GREEN : UiTheme.RED));
+            TextView title = UiTheme.text(this, "  " + e.fileName, 14, UiTheme.TEXT_PRIMARY, true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            hdr.addView(title, lp);
+            UiTheme.add(this, card, hdr, 4);
+
+            UiTheme.add(this, card, UiTheme.text(this,
+                    DownloadHistory.formatTimestamp(e.timestampMs) + " · " + e.summary,
+                    11, UiTheme.TEXT_MUTED, false), 6);
+
+            UiTheme.add(this, card, UiTheme.row2(this,
+                    UiTheme.compactButton(this, "Use / Re-download", () -> {
+                        urlInput.setText(e.url);
+                        nameInput.setText(e.fileName);
+                    }),
+                    UiTheme.compactButton(this, "Copy URL", () -> copyText("Download URL", e.url))), 0);
+            UiTheme.add(this, historyContainer, card, 8);
+        }
+    }
+
+    private void copyText(String label, String val) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText(label, val));
+            Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
+        }
+    }
+}

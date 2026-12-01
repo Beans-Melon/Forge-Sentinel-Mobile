@@ -48,6 +48,10 @@
             android:name=".BrowserActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".DownloadManagerActivity"
+            android:exported="false" />
+
         <service
             android:name=".SentinelService"
             android:exported="false"
