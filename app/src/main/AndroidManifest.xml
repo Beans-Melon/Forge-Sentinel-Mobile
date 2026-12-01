@@ -27,7 +27,7 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/fs_icon"
-        android:label="Forge Sentinel"
+        android:label="Forge Sentinel Mobile"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name=".MainActivity"
