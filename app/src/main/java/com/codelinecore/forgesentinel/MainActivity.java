@@ -78,7 +78,6 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF_PERMISSION = 4210;
     private static final int REQ_DEVICE_ADMIN = 4211;
     private static final int REQ_INTRUDER_PERMISSIONS = 4212;
-    private static final int REQ_CREATE_32SEG_DOWNLOAD = 4213;
 
     private enum Tab {
         OVERVIEW, OPTIMIZE, BACKUP, TOOLS, SECURITY, HARDWARE
@@ -94,9 +93,6 @@ public class MainActivity extends Activity {
     private Uri pendingInstallApkUri;
     private final List<Uri> pendingPdfImages = new ArrayList<>();
     private String pendingPdfText = "";
-    private String pendingDownloadUrl = "";
-    private final AtomicBoolean segDownloadCancel = new AtomicBoolean(false);
-    private boolean segDownloadRunning;
     private boolean active;
     private Tab currentTab = Tab.OVERVIEW;
     private AppInspector.Category currentAppCategory = AppInspector.Category.BLOATWARE;
@@ -162,11 +158,6 @@ public class MainActivity extends Activity {
     private Button cancelBackupBtn;
 
     // Tools views
-    private EditText segUrlInput;
-    private SegmentProgressView segDownloadView;
-    private TextView segDownloadStatus;
-    private Button segDownloadStartBtn;
-    private Button segDownloadCancelBtn;
     private TextView toolsNetworkBody;
     private TextView toolsLatencyText;
     private TextView toolsLargeFilesBody;
@@ -615,32 +606,6 @@ public class MainActivity extends Activity {
                 13, UiTheme.TEXT_PRIMARY, false), 10);
         UiTheme.add(this, fmCard, UiTheme.primaryButton(this, "Open Full-Screen File Manager →", this::openFileManagerDialog), 0);
         UiTheme.add(this, pane, fmCard, 10);
-
-        LinearLayout segCard = UiTheme.card(this);
-        UiTheme.add(this, segCard, UiTheme.text(this, "FS BROWSER & 32-SEGMENT DOWNLOADER", 12, UiTheme.TEXT_MUTED, true), 6);
-        UiTheme.add(this, segCard, UiTheme.primaryButton(this, "Open FS Browser (32-Segment Downloads) →",
-                () -> startActivity(new Intent(this, BrowserActivity.class))), 8);
-        segUrlInput = new EditText(this);
-        segUrlInput.setHint("https://example.com/file.zip");
-        segUrlInput.setTextColor(UiTheme.TEXT_PRIMARY);
-        segUrlInput.setHintTextColor(UiTheme.TEXT_MUTED);
-        segUrlInput.setTextSize(13);
-        segUrlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        segUrlInput.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8));
-        segUrlInput.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
-        UiTheme.add(this, segCard, segUrlInput, 8);
-
-        segDownloadView = new SegmentProgressView(this);
-        UiTheme.add(this, segCard, segDownloadView, 8);
-        segDownloadStatus = UiTheme.text(this, "Ready · Splits HTTP Range downloads into 32 parallel segments.", 12, UiTheme.TEXT_MUTED, false);
-        UiTheme.add(this, segCard, segDownloadStatus, 8);
-
-        segDownloadStartBtn = UiTheme.primaryButton(this, "Start 32-Segment Download", this::startSegmentedDownloadFlow);
-        segDownloadCancelBtn = UiTheme.secondaryButton(this, "Cancel", () -> segDownloadCancel.set(true));
-        segDownloadCancelBtn.setVisibility(View.GONE);
-        UiTheme.add(this, segCard, segDownloadStartBtn, 6);
-        UiTheme.add(this, segCard, segDownloadCancelBtn, 0);
-        UiTheme.add(this, pane, segCard, 10);
 
         LinearLayout suiteCard = UiTheme.card(this);
         UiTheme.add(this, suiteCard, UiTheme.text(this, "PRODUCTIVITY & CONVERTERS", 12, UiTheme.TEXT_MUTED, true), 8);
@@ -1140,8 +1105,6 @@ public class MainActivity extends Activity {
             openUriInTextEditor(data.getData());
         } else if (requestCode == REQ_CREATE_TEXT_PDF && resultCode == RESULT_OK && data != null && data.getData() != null) {
             runTextToPdf(data.getData());
-        } else if (requestCode == REQ_CREATE_32SEG_DOWNLOAD && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            runSegmentedDownload(pendingDownloadUrl, data.getData());
         } else if (requestCode == REQ_PICK_CLOUD_TREE && resultCode == RESULT_OK && data != null) {
             Uri treeUri = data.getData();
             if (treeUri != null) {
@@ -1924,66 +1887,6 @@ public class MainActivity extends Activity {
             return "Unable to read as UTF-8 text: " + e.getMessage();
         }
         return sb.toString();
-    }
-
-    private void startSegmentedDownloadFlow() {
-        if (segDownloadRunning || segUrlInput == null) return;
-        String url = segUrlInput.getText().toString().trim();
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            Toast.makeText(this, "Enter a valid http:// or https:// URL", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        pendingDownloadUrl = url;
-        String fileName = "download.bin";
-        try {
-            String path = Uri.parse(url).getLastPathSegment();
-            if (path != null && !path.trim().isEmpty()) {
-                fileName = path.trim();
-            }
-        } catch (Exception ignored) {}
-
-        try {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            i.putExtra(Intent.EXTRA_TITLE, fileName);
-            startActivityForResult(i, REQ_CREATE_32SEG_DOWNLOAD);
-        } catch (Exception e) {
-            Toast.makeText(this, "Cannot open save dialog", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void runSegmentedDownload(String url, Uri outputUri) {
-        segDownloadRunning = true;
-        segDownloadCancel.set(false);
-        segDownloadView.reset();
-        segDownloadStartBtn.setEnabled(false);
-        segDownloadCancelBtn.setVisibility(View.VISIBLE);
-        segDownloadStatus.setText("Probing 32 segments…");
-
-        backupExecutor.execute(() -> SegmentedDownloader.download(this, url, outputUri, segDownloadCancel,
-                new SegmentedDownloader.Listener() {
-                    @Override
-                    public void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec) {
-                        handler.post(() -> {
-                            segDownloadView.updateSegments(segProgress, segStates);
-                            String totalStr = totalBytes > 0 ? (" / " + MobileTools.formatSize(totalBytes)) : "";
-                            segDownloadStatus.setText(MobileTools.formatSize(downloadedBytes) + totalStr
-                                    + " · " + MobileTools.formatSize((long) speedBytesPerSec) + "/s");
-                        });
-                    }
-
-                    @Override
-                    public void onFinished(String summary, boolean success) {
-                        handler.post(() -> {
-                            segDownloadRunning = false;
-                            segDownloadStartBtn.setEnabled(true);
-                            segDownloadCancelBtn.setVisibility(View.GONE);
-                            segDownloadStatus.setText(summary);
-                            Toast.makeText(MainActivity.this, summary, Toast.LENGTH_LONG).show();
-                        });
-                    }
-                }));
     }
 
     private void runSpeedTest() {
