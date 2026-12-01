@@ -1,48 +1,2363 @@
 package com.codelinecore.forgesentinel;
 
-import android.app.*;
-import android.os.*;
-import android.content.*;
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.admin.DevicePolicyManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.view.*;
-import android.widget.*;
-import java.util.Locale;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Main tabbed dashboard for Forge Sentinel Mobile.
+ */
 public class MainActivity extends Activity {
-    private final int ORANGE=0xffff6600, BG=0xff101114, CARD=0xff1e2025, MUTED=0xffa9aab0;
-    private final Handler handler=new Handler(Looper.getMainLooper());
-    private TextView memory, storage, battery, thermal, status;
-    private ProgressBar memBar, storageBar, batteryBar;
+    private static final String APP_VERSION = "v0.20";
+    private static final long POLL_INTERVAL_MS = 2000L;
+    private static final int REQ_BATCH_UNINSTALL = 4201;
+    private static final int REQ_PICK_CLOUD_TREE = 4202;
+    private static final int REQ_BACKUP_PERMISSIONS = 4203;
+    private static final int REQ_INSTALL_UNKNOWN_SOURCES = 4204;
+    private static final int REQ_HASH_FILE = 4205;
+    private static final int REQ_PICK_IMAGES_FOR_PDF = 4206;
+    private static final int REQ_CREATE_IMAGE_PDF = 4207;
+    private static final int REQ_OPEN_TEXT_EDITOR = 4208;
+    private static final int REQ_CREATE_TEXT_PDF = 4209;
+    private static final int REQ_NOTIF_PERMISSION = 4210;
+    private static final int REQ_DEVICE_ADMIN = 4211;
+    private static final int REQ_INTRUDER_PERMISSIONS = 4212;
+
+    private enum Tab {
+        OVERVIEW, OPTIMIZE, BACKUP, TOOLS, SECURITY, HARDWARE
+    }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService backupExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean backupCancelFlag = new AtomicBoolean(false);
+    private boolean backupRunning;
+    private boolean updateBusy;
+    private UpdateManager.ReleaseInfo availableRelease;
+    private Uri pendingInstallApkUri;
+    private final List<Uri> pendingPdfImages = new ArrayList<>();
+    private String pendingPdfText = "";
     private boolean active;
-    private final Runnable tick=new Runnable(){public void run(){if(active){refresh();handler.postDelayed(this,2000);}}};
-    private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
-    private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
-    private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
-    private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
-    private void add(LinearLayout l,View v,int margin){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(margin);l.addView(v,p);}
-    private ProgressBar meter(){ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);p.setMax(100);p.setProgressTintList(android.content.res.ColorStateList.valueOf(ORANGE));return p;}
-    private TextView metric(LinearLayout parent,String label,ProgressBar p){LinearLayout c=vertical();c.setPadding(dp(16),dp(13),dp(16),dp(13));c.setBackground(bg(CARD,14));add(c,text(label,12,MUTED,true),5);TextView v=text("Reading…",23,ORANGE,true);add(c,v,5);if(p!=null)add(c,p,0);add(parent,c,10);return v;}
-    private void button(LinearLayout root,String title,Runnable action){Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setTextColor(Color.WHITE);b.setTextSize(16);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ORANGE));b.setOnClickListener(v->action.run());add(root,b,10);}
-    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);LinearLayout root=vertical();root.setPadding(dp(18),dp(18),dp(18),dp(24));
-        if(Build.VERSION.SDK_INT>=35){root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(dp(18)+i.left,dp(18)+i.top,dp(18)+i.right,dp(24)+i.bottom);return insets;});}
-        scroll.addView(root);setContentView(scroll);
-        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.fs_logo);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(190));root.addView(logo,lp);
-        add(root,text("MOBILE EDITION  •  v0.10",12,MUTED,true),18);add(root,text("Device overview",24,Color.WHITE,true),12);
-        memBar=meter();memory=metric(root,"MEMORY",memBar);storageBar=meter();storage=metric(root,"INTERNAL STORAGE",storageBar);batteryBar=meter();battery=metric(root,"BATTERY",batteryBar);thermal=metric(root,"BATTERY TEMPERATURE",null);
-        button(root,"Scan device",()->showScan());button(root,"Hardware information",()->showHardware());button(root,"Open Android storage settings",()->openSetting(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS));button(root,"Open battery settings",()->openSetting(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS));
-        status=text("Live readings • Updated while open",12,MUTED,false);add(root,status,12);add(root,text("CodeLineCore  |  Local diagnostics only\nNo root access. No data uploaded.",12,MUTED,false),0);refresh();}
-    private void openSetting(String action){try{startActivity(new Intent(action));}catch(Exception e){new AlertDialog.Builder(this).setMessage("This settings screen is not available on your device.").setPositiveButton("OK",null).show();}}
-    private ActivityManager.MemoryInfo mem(){ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);return m;}
-    private String gib(long b){return String.format(Locale.US,"%.1f GiB",b/1073741824.0);}
-    private int percent(long used,long total){return total>0?(int)Math.max(0,Math.min(100,Math.round(100.0*used/total))):0;}
-    private Intent batteryIntent(){return registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));}
-    private String batteryStatus(Intent b){int s=b.getIntExtra(BatteryManager.EXTRA_STATUS,-1);switch(s){case BatteryManager.BATTERY_STATUS_CHARGING:return "Charging";case BatteryManager.BATTERY_STATUS_DISCHARGING:return "Discharging";case BatteryManager.BATTERY_STATUS_FULL:return "Full";case BatteryManager.BATTERY_STATUS_NOT_CHARGING:return "Not charging";default:return "Unknown";}}
-    private void refresh(){ActivityManager.MemoryInfo m=mem();long used=m.totalMem-m.availMem;memory.setText(gib(used)+" / "+gib(m.totalMem));memBar.setProgress(percent(used,m.totalMem));StatFs fs=new StatFs(Environment.getDataDirectory().getPath());long total=fs.getTotalBytes(),avail=fs.getAvailableBytes();storage.setText(gib(total-avail)+" / "+gib(total));storageBar.setProgress(percent(total-avail,total));Intent b=batteryIntent();if(b!=null){int level=b.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),scale=b.getIntExtra(BatteryManager.EXTRA_SCALE,0);battery.setText(level>=0&&scale>0?percent(level,scale)+"%  ·  "+batteryStatus(b):"Unavailable");batteryBar.setProgress(level>=0?percent(level,scale):0);int temp=b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);thermal.setText(temp==Integer.MIN_VALUE?"Unavailable":String.format(Locale.US,"%.1f °C",temp/10.0));}else{battery.setText("Unavailable");thermal.setText("Unavailable");}}
-    private void showScan(){refresh();ActivityManager.MemoryInfo m=mem();StatFs fs=new StatFs(Environment.getDataDirectory().getPath());String msg="Memory: "+memory.getText()+"\nAndroid low-memory flag: "+(m.lowMemory?"Active":"Not active")+"\nAvailable internal space: "+gib(fs.getAvailableBytes())+"\nBattery: "+battery.getText()+"\nBattery temperature: "+thermal.getText()+"\nSecurity patch: "+Build.VERSION.SECURITY_PATCH+"\n\nThis is a diagnostic snapshot, not a malware scan or repair.";new AlertDialog.Builder(this).setTitle("Device diagnostic results").setMessage(msg).setPositiveButton("Close",null).show();}
-    private void showHardware(){String msg="Manufacturer: "+Build.MANUFACTURER+"\nModel: "+Build.MODEL+"\nAndroid: "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")\nSecurity patch: "+Build.VERSION.SECURITY_PATCH+"\nSupported ABIs: "+String.join(", ",Build.SUPPORTED_ABIS)+"\nLogical processors available: "+Runtime.getRuntime().availableProcessors()+"\nUptime since boot: "+(SystemClock.elapsedRealtime()/60000)+" min";if(Build.VERSION.SDK_INT>=31)msg+="\nSoC: "+Build.SOC_MANUFACTURER+" "+Build.SOC_MODEL;new AlertDialog.Builder(this).setTitle("Hardware information").setMessage(msg).setPositiveButton("Close",null).show();}
-    @Override protected void onStart(){super.onStart();active=true;handler.removeCallbacks(tick);handler.post(tick);}
-    @Override protected void onStop(){active=false;handler.removeCallbacks(tick);super.onStop();}
+    private Tab currentTab = Tab.OVERVIEW;
+    private AppInspector.Category currentAppCategory = AppInspector.Category.BLOATWARE;
+    private DiagnosticSnapshot latestSnapshot;
+    private AppInspector.ScanResult latestAppScan;
+    private final Set<String> selectedPackages = new HashSet<>();
+    private final Queue<String> uninstallQueue = new ArrayDeque<>();
+    private int batchTotal;
+
+    private Button tabOverviewBtn;
+    private Button tabOptimizeBtn;
+    private Button tabBackupBtn;
+    private Button tabToolsBtn;
+    private Button tabSecurityBtn;
+    private Button tabHardwareBtn;
+
+    private LinearLayout overviewPane;
+    private LinearLayout optimizePane;
+    private LinearLayout backupPane;
+    private LinearLayout toolsPane;
+    private LinearLayout securityPane;
+    private LinearLayout hardwarePane;
+
+    // Optimize views
+    private TextView optimizeRamSummary;
+    private TextView optimizeRamBadge;
+    private Button filterBloatBtn;
+    private Button filterUserBtn;
+    private Button filterDisabledBtn;
+    private Button selectAllAppsBtn;
+    private Button clearAppsBtn;
+    private Button batchUninstallBtn;
+    private LinearLayout appListContainer;
+
+    // Overview views
+    private TextView memValue;
+    private TextView memBadge;
+    private ProgressBar memBar;
+    private TextView storageValue;
+    private TextView storageBadge;
+    private ProgressBar storageBar;
+    private TextView batteryValue;
+    private TextView batteryBadge;
+    private ProgressBar batteryBar;
+    private TextView thermalValue;
+    private TextView thermalBadge;
+    private TextView updateBadge;
+    private TextView updateStatusText;
+    private ProgressBar updateProgressBar;
+    private Button updateActionBtn;
+    private TextView bgServiceBadge;
+    private TextView bgServiceStatusText;
+    private Button bgServiceToggleBtn;
+    private TextView statusText;
+
+    // Backup views
+    private TextView backupDestBadge;
+    private TextView backupDestText;
+    private TextView backupStatusText;
+    private ProgressBar backupProgressBar;
+    private Button unlinkCloudBtn;
+    private Button startBackupBtn;
+    private Button cancelBackupBtn;
+
+    // Tools views
+    private TextView toolsNetworkBody;
+    private TextView toolsLatencyText;
+    private TextView toolsLargeFilesBody;
+
+    // Security views
+    private LinearLayout rootContentView;
+    private TextView intruderBadge;
+    private TextView intruderStatusText;
+    private Button intruderAdminBtn;
+    private TextView securitySummaryTitle;
+    private TextView securitySummaryDetail;
+    private TextView securitySummaryBadge;
+    private LinearLayout securityChecksContainer;
+
+    // Hardware views
+    private TextView hwDeviceBody;
+    private TextView hwComputeBody;
+    private TextView hwBatteryBody;
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (active) {
+                refresh();
+                handler.postDelayed(this, POLL_INTERVAL_MS);
+            }
+        }
+    };
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(UiTheme.BG);
+        getWindow().setNavigationBarColor(UiTheme.BG);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(UiTheme.BG);
+
+        LinearLayout root = UiTheme.vertical(this);
+        rootContentView = root;
+        int padH = UiTheme.dp(this, 18);
+        int padTop = UiTheme.dp(this, 16);
+        int padBottom = UiTheme.dp(this, 24);
+        root.setPadding(padH, padTop, padH, padBottom);
+
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                v.setPadding(padH + sys.left, padTop + sys.top, padH + sys.right, padBottom + sys.bottom);
+                return insets;
+            });
+        }
+
+        scroll.addView(root);
+        setContentView(scroll);
+
+        buildHeader(root);
+        buildTabBar(root);
+
+        overviewPane = UiTheme.vertical(this);
+        optimizePane = UiTheme.vertical(this);
+        backupPane = UiTheme.vertical(this);
+        toolsPane = UiTheme.vertical(this);
+        securityPane = UiTheme.vertical(this);
+        hardwarePane = UiTheme.vertical(this);
+
+        buildOverviewPane(overviewPane);
+        buildOptimizePane(optimizePane);
+        buildBackupPane(backupPane);
+        buildToolsPane(toolsPane);
+        buildSecurityPane(securityPane);
+        buildHardwarePane(hardwarePane);
+
+        UiTheme.add(this, root, overviewPane, 8);
+        UiTheme.add(this, root, optimizePane, 8);
+        UiTheme.add(this, root, backupPane, 8);
+        UiTheme.add(this, root, toolsPane, 8);
+        UiTheme.add(this, root, securityPane, 8);
+        UiTheme.add(this, root, hardwarePane, 8);
+
+        statusText = UiTheme.text(this, "Live readings • Updated while open", 12, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, root, statusText, 8);
+        UiTheme.add(this, root,
+                UiTheme.text(this, "CodeLineCore  |  Local diagnostics only\nNo root access. No network permissions. No data uploaded.",
+                        12, UiTheme.TEXT_MUTED, false),
+                0);
+
+        selectTab(Tab.OVERVIEW);
+        refresh();
+        refreshBackupUi();
+        refreshBackgroundServiceUi();
+        refreshIntruderUi();
+        checkForUpdates(true);
+        if (IntruderConfig.isLockdownActive(this)) {
+            rootContentView.setVisibility(View.INVISIBLE);
+            promptEmergencyPasswordUnlock();
+        } else if (IntruderConfig.isBiometricLockEnabled(this)) {
+            rootContentView.setVisibility(View.INVISIBLE);
+            promptBiometricUnlock(false);
+        }
+        if (BackupConfig.isAutoTransferEnabled(this)
+                && BackupConfig.getDestinationType(this) != BackupConfig.DestinationType.NONE) {
+            startBackupTransfer(true);
+        }
+    }
+
+    private void buildHeader(LinearLayout root) {
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.fs_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiTheme.dp(this, 150)
+        );
+        root.addView(logo, lp);
+
+        UiTheme.add(this, root,
+                UiTheme.text(this, "MOBILE EDITION  •  " + APP_VERSION, 12, UiTheme.TEXT_MUTED, true),
+                12);
+    }
+
+    private void buildTabBar(LinearLayout root) {
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
+
+        LinearLayout bar = UiTheme.horizontal(this);
+        int p = UiTheme.dp(this, 4);
+        bar.setPadding(p, p, p, p);
+
+        tabOverviewBtn = createTabButton("Overview", () -> selectTab(Tab.OVERVIEW));
+        tabOptimizeBtn = createTabButton("Optimize", () -> selectTab(Tab.OPTIMIZE));
+        tabBackupBtn = createTabButton("Backup", () -> selectTab(Tab.BACKUP));
+        tabToolsBtn = createTabButton("Tools", () -> selectTab(Tab.TOOLS));
+        tabSecurityBtn = createTabButton("Security", () -> selectTab(Tab.SECURITY));
+        tabHardwareBtn = createTabButton("Hardware", () -> selectTab(Tab.HARDWARE));
+
+        bar.addView(tabOverviewBtn, scrollTabParams());
+        bar.addView(tabOptimizeBtn, scrollTabParams());
+        bar.addView(tabBackupBtn, scrollTabParams());
+        bar.addView(tabToolsBtn, scrollTabParams());
+        bar.addView(tabSecurityBtn, scrollTabParams());
+        bar.addView(tabHardwareBtn, scrollTabParams());
+
+        hsv.addView(bar);
+        UiTheme.add(this, root, hsv, 14);
+    }
+
+    private Button createTabButton(String label, Runnable onClick) {
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setText(label);
+        b.setTextSize(12);
+        b.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 6), UiTheme.dp(this, 12), UiTheme.dp(this, 6));
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
+
+    private LinearLayout.LayoutParams scrollTabParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        int m = UiTheme.dp(this, 2);
+        lp.setMargins(m, 0, m, 0);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams tabParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        int m = UiTheme.dp(this, 2);
+        lp.setMargins(m, 0, m, 0);
+        return lp;
+    }
+
+    private void selectTab(Tab tab) {
+        currentTab = tab;
+        overviewPane.setVisibility(tab == Tab.OVERVIEW ? View.VISIBLE : View.GONE);
+        optimizePane.setVisibility(tab == Tab.OPTIMIZE ? View.VISIBLE : View.GONE);
+        backupPane.setVisibility(tab == Tab.BACKUP ? View.VISIBLE : View.GONE);
+        toolsPane.setVisibility(tab == Tab.TOOLS ? View.VISIBLE : View.GONE);
+        securityPane.setVisibility(tab == Tab.SECURITY ? View.VISIBLE : View.GONE);
+        hardwarePane.setVisibility(tab == Tab.HARDWARE ? View.VISIBLE : View.GONE);
+
+        styleTabButton(tabOverviewBtn, tab == Tab.OVERVIEW);
+        styleTabButton(tabOptimizeBtn, tab == Tab.OPTIMIZE);
+        styleTabButton(tabBackupBtn, tab == Tab.BACKUP);
+        styleTabButton(tabToolsBtn, tab == Tab.TOOLS);
+        styleTabButton(tabSecurityBtn, tab == Tab.SECURITY);
+        styleTabButton(tabHardwareBtn, tab == Tab.HARDWARE);
+
+        if (tab == Tab.OPTIMIZE && latestAppScan == null) {
+            scanAppsAndRender();
+        } else if (tab == Tab.TOOLS) {
+            refreshToolsNetwork();
+        }
+    }
+
+    private void styleTabButton(Button b, boolean selected) {
+        b.setTextColor(selected ? Color.WHITE : UiTheme.TEXT_MUTED);
+        b.setBackgroundTintList(ColorStateList.valueOf(selected ? UiTheme.ORANGE : UiTheme.CARD));
+    }
+
+    private void buildOverviewPane(LinearLayout pane) {
+        UiTheme.add(this, pane, UiTheme.text(this, "Device overview", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        memBar = UiTheme.meter(this);
+        memBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
+        memValue = addMetricCard(pane, "MEMORY", memBadge, memBar);
+
+        storageBar = UiTheme.meter(this);
+        storageBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
+        storageValue = addMetricCard(pane, "INTERNAL STORAGE", storageBadge, storageBar);
+
+        batteryBar = UiTheme.meter(this);
+        batteryBadge = UiTheme.badge(this, "GOOD", UiTheme.GREEN);
+        batteryValue = addMetricCard(pane, "BATTERY", batteryBadge, batteryBar);
+
+        thermalBadge = UiTheme.badge(this, "NORMAL", UiTheme.GREEN);
+        thermalValue = addMetricCard(pane, "BATTERY TEMPERATURE", thermalBadge, null);
+
+        LinearLayout updateCard = UiTheme.card(this);
+        LinearLayout updateHeader = UiTheme.horizontal(this);
+        TextView updateTitle = UiTheme.text(this, "APP UPDATES (GITHUB RELEASES)", 12, UiTheme.TEXT_MUTED, true);
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        updateHeader.addView(updateTitle, uLp);
+        updateBadge = UiTheme.badge(this, APP_VERSION.toUpperCase(Locale.US), UiTheme.TEXT_MUTED);
+        updateHeader.addView(updateBadge);
+        UiTheme.add(this, updateCard, updateHeader, 6);
+
+        updateStatusText = UiTheme.text(this, "Repo: " + UpdateManager.getRepo(this), 13, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, updateCard, updateStatusText, 6);
+        updateProgressBar = UiTheme.meter(this);
+        updateProgressBar.setVisibility(View.GONE);
+        UiTheme.add(this, updateCard, updateProgressBar, 6);
+        updateActionBtn = UiTheme.primaryButton(this, "Check for updates", this::onUpdateButtonClick);
+        UiTheme.add(this, updateCard, updateActionBtn, 6);
+        UiTheme.add(this, updateCard, UiTheme.secondaryButton(this, "Update source settings", this::showUpdateRepoDialog), 0);
+        UiTheme.add(this, pane, updateCard, 10);
+
+        LinearLayout bgCard = UiTheme.card(this);
+        LinearLayout bgHeader = UiTheme.horizontal(this);
+        TextView bgTitle = UiTheme.text(this, "BACKGROUND MONITOR SERVICE", 12, UiTheme.TEXT_MUTED, true);
+        LinearLayout.LayoutParams bgLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        bgHeader.addView(bgTitle, bgLp);
+        bgServiceBadge = UiTheme.badge(this, "STOPPED", UiTheme.TEXT_MUTED);
+        bgHeader.addView(bgServiceBadge);
+        UiTheme.add(this, bgCard, bgHeader, 6);
+
+        bgServiceStatusText = UiTheme.text(this, "Keeps live RAM, storage, battery & thermal monitoring active in the background.",
+                13, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, bgCard, bgServiceStatusText, 6);
+
+        CheckBox bootCb = new CheckBox(this);
+        bootCb.setText("Auto-start on device boot");
+        bootCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        bootCb.setTextSize(13);
+        bootCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        bootCb.setChecked(SentinelService.isStartOnBootEnabled(this));
+        bootCb.setOnCheckedChangeListener((v, checked) -> SentinelService.setStartOnBootEnabled(this, checked));
+        UiTheme.add(this, bgCard, bootCb, 8);
+
+        bgServiceToggleBtn = UiTheme.primaryButton(this, "Start background monitor", this::toggleBackgroundService);
+        UiTheme.add(this, bgCard, bgServiceToggleBtn, 0);
+        UiTheme.add(this, pane, bgCard, 10);
+
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Refresh now", this::refresh), 8);
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Diagnostic snapshot", this::showScanDialog), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Copy diagnostic report", this::copyReport), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Share diagnostic report", this::shareReport), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Android storage settings",
+                () -> openSetting(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open battery settings",
+                () -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS)), 6);
+    }
+
+    private TextView addMetricCard(LinearLayout parent, String label, TextView badge, ProgressBar bar) {
+        LinearLayout card = UiTheme.card(this);
+
+        LinearLayout header = UiTheme.horizontal(this);
+        TextView title = UiTheme.text(this, label, 12, UiTheme.TEXT_MUTED, true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        header.addView(title, titleLp);
+        header.addView(badge);
+
+        UiTheme.add(this, card, header, 6);
+        TextView value = UiTheme.text(this, "Reading…", 22, UiTheme.ORANGE, true);
+        UiTheme.add(this, card, value, bar != null ? 6 : 0);
+        if (bar != null) {
+            UiTheme.add(this, card, bar, 0);
+        }
+        UiTheme.add(this, parent, card, 10);
+        return value;
+    }
+
+    private void buildOptimizePane(LinearLayout pane) {
+        UiTheme.add(this, pane, UiTheme.text(this, "Performance & bloatware", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        LinearLayout ramCard = UiTheme.card(this);
+        LinearLayout ramHeader = UiTheme.horizontal(this);
+        TextView ramTitle = UiTheme.text(this, "MEMORY & APP OPTIMIZER", 12, UiTheme.TEXT_MUTED, true);
+        LinearLayout.LayoutParams ramLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        ramHeader.addView(ramTitle, ramLp);
+        optimizeRamBadge = UiTheme.badge(this, "READY", UiTheme.GREEN);
+        ramHeader.addView(optimizeRamBadge);
+        UiTheme.add(this, ramCard, ramHeader, 6);
+
+        optimizeRamSummary = UiTheme.text(this, "Checking RAM & installed apps…", 14, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, ramCard, optimizeRamSummary, 6);
+        UiTheme.add(this, ramCard, UiTheme.text(this,
+                "Android 11+ requires system confirmation to force-stop, disable, or uninstall other apps.",
+                12, UiTheme.TEXT_MUTED, false), 0);
+        UiTheme.add(this, pane, ramCard, 10);
+
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Trim memory & rescan apps", this::optimizeMemoryAndRescan), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Android All Apps settings",
+                () -> openSetting(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)), 12);
+
+        LinearLayout filterBar = UiTheme.horizontal(this);
+        filterBar.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
+        int p = UiTheme.dp(this, 4);
+        filterBar.setPadding(p, p, p, p);
+
+        filterBloatBtn = createTabButton("Bloatware", () -> selectAppCategory(AppInspector.Category.BLOATWARE));
+        filterUserBtn = createTabButton("User Apps", () -> selectAppCategory(AppInspector.Category.USER_APPS));
+        filterDisabledBtn = createTabButton("Disabled", () -> selectAppCategory(AppInspector.Category.DISABLED));
+
+        filterBar.addView(filterBloatBtn, tabParams());
+        filterBar.addView(filterUserBtn, tabParams());
+        filterBar.addView(filterDisabledBtn, tabParams());
+        UiTheme.add(this, pane, filterBar, 10);
+
+        LinearLayout batchRow = UiTheme.horizontal(this);
+        selectAllAppsBtn = UiTheme.secondaryButton(this, "Select all", this::selectAllUninstallable);
+        selectAllAppsBtn.setTextSize(13);
+        clearAppsBtn = UiTheme.secondaryButton(this, "Clear", this::clearSelectedApps);
+        clearAppsBtn.setTextSize(13);
+        LinearLayout.LayoutParams selLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        batchRow.addView(selectAllAppsBtn, selLp);
+        LinearLayout.LayoutParams clrLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clrLp.leftMargin = UiTheme.dp(this, 8);
+        batchRow.addView(clearAppsBtn, clrLp);
+        UiTheme.add(this, pane, batchRow, 8);
+
+        batchUninstallBtn = UiTheme.primaryButton(this, "Uninstall selected (0)", this::startBatchUninstall);
+        batchUninstallBtn.setVisibility(View.GONE);
+        UiTheme.add(this, pane, batchUninstallBtn, 10);
+
+        appListContainer = UiTheme.vertical(this);
+        UiTheme.add(this, pane, appListContainer, 6);
+    }
+
+    private void buildBackupPane(LinearLayout pane) {
+        UiTheme.add(this, pane, UiTheme.text(this, "Cloud backup & auto-transfer", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        LinearLayout destCard = UiTheme.card(this);
+        LinearLayout destHeader = UiTheme.horizontal(this);
+        TextView destTitle = UiTheme.text(this, "LINKED CLOUD SERVICE", 12, UiTheme.TEXT_MUTED, true);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        destHeader.addView(destTitle, dLp);
+        backupDestBadge = UiTheme.badge(this, "NOT LINKED", UiTheme.AMBER);
+        destHeader.addView(backupDestBadge);
+        UiTheme.add(this, destCard, destHeader, 6);
+
+        backupDestText = UiTheme.text(this, "Link a cloud drive folder (Drive, OneDrive, Nextcloud) or WebDAV server.",
+                14, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, destCard, backupDestText, 0);
+        UiTheme.add(this, pane, destCard, 10);
+
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Link Cloud / Drive Folder", this::pickCloudFolder), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Link WebDAV / Nextcloud Server", this::showWebDavDialog), 8);
+        unlinkCloudBtn = UiTheme.secondaryButton(this, "Unlink cloud destination", () -> {
+            BackupConfig.clearDestination(this);
+            refreshBackupUi();
+            Toast.makeText(this, "Cloud destination unlinked", Toast.LENGTH_SHORT).show();
+        });
+        UiTheme.add(this, pane, unlinkCloudBtn, 12);
+
+        LinearLayout catCard = UiTheme.card(this);
+        UiTheme.add(this, catCard, UiTheme.text(this, "CATEGORIES TO BACK UP", 12, UiTheme.TEXT_MUTED, true), 6);
+        for (BackupConfig.Category cat : BackupConfig.Category.values()) {
+            CheckBox cb = new CheckBox(this);
+            cb.setText(cat == BackupConfig.Category.CONTACTS ? "Contacts (.vcf)" : cat.label);
+            cb.setTextColor(UiTheme.TEXT_PRIMARY);
+            cb.setTextSize(14);
+            cb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+            cb.setChecked(BackupConfig.isCategoryEnabled(this, cat));
+            cb.setOnCheckedChangeListener((v, checked) -> BackupConfig.setCategoryEnabled(this, cat, checked));
+            UiTheme.add(this, catCard, cb, 2);
+        }
+
+        CheckBox autoCb = new CheckBox(this);
+        autoCb.setText("Auto-transfer new items when app opens");
+        autoCb.setTextColor(UiTheme.ORANGE);
+        autoCb.setTextSize(14);
+        autoCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        autoCb.setChecked(BackupConfig.isAutoTransferEnabled(this));
+        autoCb.setOnCheckedChangeListener((v, checked) -> BackupConfig.setAutoTransferEnabled(this, checked));
+        UiTheme.add(this, catCard, autoCb, 0);
+        UiTheme.add(this, pane, catCard, 10);
+
+        LinearLayout progCard = UiTheme.card(this);
+        UiTheme.add(this, progCard, UiTheme.text(this, "TRANSFER STATUS", 12, UiTheme.TEXT_MUTED, true), 6);
+        backupStatusText = UiTheme.text(this, BackupConfig.getLastBackupSummary(this), 13, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, progCard, backupStatusText, 6);
+        backupProgressBar = UiTheme.meter(this);
+        backupProgressBar.setVisibility(View.GONE);
+        UiTheme.add(this, progCard, backupProgressBar, 0);
+        UiTheme.add(this, pane, progCard, 10);
+
+        startBackupBtn = UiTheme.primaryButton(this, "Start Auto-Transfer now", () -> startBackupTransfer(false));
+        UiTheme.add(this, pane, startBackupBtn, 8);
+        cancelBackupBtn = UiTheme.secondaryButton(this, "Cancel transfer", () -> backupCancelFlag.set(true));
+        cancelBackupBtn.setVisibility(View.GONE);
+        UiTheme.add(this, pane, cancelBackupBtn, 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Reset backup history (re-upload all)", () -> {
+            BackupConfig.clearLedger(this);
+            Toast.makeText(this, "Backup history cleared", Toast.LENGTH_SHORT).show();
+        }), 6);
+    }
+
+    private void buildToolsPane(LinearLayout pane) {
+        UiTheme.add(this, pane, UiTheme.text(this, "Sentinel Tools", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        LinearLayout fmCard = UiTheme.card(this);
+        UiTheme.add(this, fmCard, UiTheme.text(this, "DIRECT FILE MANAGER", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, fmCard, UiTheme.text(this,
+                "Browse device folders directly, create folders/files, rename, delete, edit text, or convert to PDF.",
+                13, UiTheme.TEXT_MUTED, false), 8);
+        UiTheme.add(this, fmCard, UiTheme.primaryButton(this, "Open File Manager", this::openFileManagerDialog), 0);
+        UiTheme.add(this, pane, fmCard, 10);
+
+        LinearLayout calcCard = UiTheme.card(this);
+        UiTheme.add(this, calcCard, UiTheme.text(this, "CALCULATOR & DATA CONVERTER", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, calcCard, UiTheme.text(this,
+                "Scientific expression calculator (sqrt, sin, cos, log, ^) and B/KiB/MiB/GiB/TiB converter.",
+                13, UiTheme.TEXT_MUTED, false), 8);
+        UiTheme.add(this, calcCard, UiTheme.primaryButton(this, "Open Calculator", this::openCalculatorDialog), 0);
+        UiTheme.add(this, pane, calcCard, 10);
+
+        LinearLayout pdfCard = UiTheme.card(this);
+        UiTheme.add(this, pdfCard, UiTheme.text(this, "PDF CONVERTER & TEXT EDITOR", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, pdfCard, UiTheme.text(this,
+                "Convert multiple images or text/notes into paginated A4 PDFs, or edit text/code files directly.",
+                13, UiTheme.TEXT_MUTED, false), 8);
+        UiTheme.add(this, pdfCard, UiTheme.primaryButton(this, "Images → PDF Converter", this::startImagesToPdf), 6);
+        UiTheme.add(this, pdfCard, UiTheme.secondaryButton(this, "Open Text / Code Editor (New)",
+                () -> openTextEditorDialog("Untitled.txt", "", null, null)), 6);
+        UiTheme.add(this, pdfCard, UiTheme.secondaryButton(this, "Pick text file to edit / export PDF", this::pickTextFileForEditor), 0);
+        UiTheme.add(this, pane, pdfCard, 10);
+
+        LinearLayout netCard = UiTheme.card(this);
+        UiTheme.add(this, netCard, UiTheme.text(this, "NETWORK & CONNECTIVITY INSPECTOR", 12, UiTheme.TEXT_MUTED, true), 6);
+        toolsNetworkBody = UiTheme.text(this, "Checking active network…", 13, UiTheme.TEXT_PRIMARY, false);
+        toolsNetworkBody.setLineSpacing(UiTheme.dp(this, 3), 1f);
+        UiTheme.add(this, netCard, toolsNetworkBody, 6);
+        toolsLatencyText = UiTheme.text(this, "Tap below to test HTTPS reachability & latency.", 12, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, netCard, toolsLatencyText, 8);
+        UiTheme.add(this, netCard, UiTheme.primaryButton(this, "Test reachability & latency", this::testToolsLatency), 6);
+        UiTheme.add(this, netCard, UiTheme.secondaryButton(this, "Open Wi-Fi settings",
+                () -> openSetting(Settings.ACTION_WIFI_SETTINGS)), 0);
+        UiTheme.add(this, pane, netCard, 10);
+
+        LinearLayout hashCard = UiTheme.card(this);
+        UiTheme.add(this, hashCard, UiTheme.text(this, "FILE INTEGRITY HASHER (SHA-256 / MD5)", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, hashCard, UiTheme.text(this, "Compute local SHA-256 and MD5 checksums for any APK, ZIP, or document.",
+                13, UiTheme.TEXT_MUTED, false), 8);
+        UiTheme.add(this, hashCard, UiTheme.primaryButton(this, "Pick file to hash", this::pickFileToHash), 0);
+        UiTheme.add(this, pane, hashCard, 10);
+
+        LinearLayout largeCard = UiTheme.card(this);
+        UiTheme.add(this, largeCard, UiTheme.text(this, "LARGE FILES FINDER (≥ 10 MiB)", 12, UiTheme.TEXT_MUTED, true), 6);
+        toolsLargeFilesBody = UiTheme.text(this, "Scan MediaStore for the largest files taking up space.",
+                13, UiTheme.TEXT_MUTED, false);
+        toolsLargeFilesBody.setLineSpacing(UiTheme.dp(this, 3), 1f);
+        UiTheme.add(this, largeCard, toolsLargeFilesBody, 8);
+        UiTheme.add(this, largeCard, UiTheme.primaryButton(this, "Scan largest files", this::scanLargestFiles), 0);
+        UiTheme.add(this, pane, largeCard, 10);
+
+        LinearLayout diagCard = UiTheme.card(this);
+        UiTheme.add(this, diagCard, UiTheme.text(this, "DISPLAY & SENSOR DIAGNOSTICS", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, diagCard, UiTheme.primaryButton(this, "Screen dead-pixel color test", this::launchDeadPixelTest), 6);
+        UiTheme.add(this, diagCard, UiTheme.secondaryButton(this, "List all hardware sensors", this::showAllSensorsDialog), 0);
+        UiTheme.add(this, pane, diagCard, 10);
+
+        LinearLayout sysCard = UiTheme.card(this);
+        UiTheme.add(this, sysCard, UiTheme.text(this, "SYSTEM SHORTCUTS", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, sysCard, UiTheme.secondaryButton(this, "Developer options",
+                () -> openSetting(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)), 6);
+        UiTheme.add(this, sysCard, UiTheme.secondaryButton(this, "Date & time settings",
+                () -> openSetting(Settings.ACTION_DATE_SETTINGS)), 0);
+        UiTheme.add(this, pane, sysCard, 6);
+    }
+
+    private void buildSecurityPane(LinearLayout pane) {
+        UiTheme.add(this, pane, UiTheme.text(this, "Anti-theft & biometrics", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        LinearLayout bioCard = UiTheme.card(this);
+        UiTheme.add(this, bioCard, UiTheme.text(this, "BIOMETRIC APP LOCK", 12, UiTheme.TEXT_MUTED, true), 6);
+        CheckBox bioCb = new CheckBox(this);
+        bioCb.setText("Require Biometrics / Device Lock to open Forge Sentinel");
+        bioCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        bioCb.setTextSize(13);
+        bioCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        bioCb.setChecked(IntruderConfig.isBiometricLockEnabled(this));
+        bioCb.setOnCheckedChangeListener((v, checked) -> {
+            IntruderConfig.setBiometricLockEnabled(this, checked);
+            Toast.makeText(this, checked ? "Biometric app lock enabled" : "Biometric app lock disabled", Toast.LENGTH_SHORT).show();
+        });
+        UiTheme.add(this, bioCard, bioCb, 8);
+        UiTheme.add(this, bioCard, UiTheme.secondaryButton(this, "Test Biometric prompt", () -> promptBiometricUnlock(true)), 0);
+        UiTheme.add(this, pane, bioCard, 10);
+
+        LinearLayout guardCard = UiTheme.card(this);
+        LinearLayout guardHeader = UiTheme.horizontal(this);
+        TextView guardTitle = UiTheme.text(this, "INTRUDER GUARD (LOCKWATCH MODE)", 12, UiTheme.TEXT_MUTED, true);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        guardHeader.addView(guardTitle, gLp);
+        intruderBadge = UiTheme.badge(this, "SETUP", UiTheme.AMBER);
+        guardHeader.addView(intruderBadge);
+        UiTheme.add(this, guardCard, guardHeader, 6);
+
+        intruderStatusText = UiTheme.text(this,
+                "After 3 wrong unlock attempts: captures front & rear photos, records 5s video, logs GPS location, and sends alert.",
+                13, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, guardCard, intruderStatusText, 6);
+
+        CheckBox guardCb = new CheckBox(this);
+        guardCb.setText("Arm 3-wrong-PIN intruder capture");
+        guardCb.setTextColor(UiTheme.ORANGE);
+        guardCb.setTextSize(13);
+        guardCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        guardCb.setChecked(IntruderConfig.isGuardEnabled(this));
+        guardCb.setOnCheckedChangeListener((v, checked) -> {
+            IntruderConfig.setGuardEnabled(this, checked);
+            refreshIntruderUi();
+        });
+        UiTheme.add(this, guardCard, guardCb, 8);
+
+        intruderAdminBtn = UiTheme.primaryButton(this, "Activate Device Admin (Watch Unlock)", this::requestIntruderAdmin);
+        UiTheme.add(this, guardCard, intruderAdminBtn, 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Grant Camera, Mic, GPS & SMS permissions",
+                this::requestIntruderPermissions), 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Configure Alert Email & SMTP",
+                this::showEmailAlertDialog), 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Set Predetermined Password (SMS & Lock)",
+                this::showEmergencyPasswordDialog), 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Set Alert Webhook URL (remote send)",
+                this::showWebhookDialog), 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Test Loud Alarm Beep / Stop",
+                this::toggleLoudBeep), 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Lock Phone Now (Emergency Lockdown)",
+                this::triggerPhoneLockdown), 6);
+        UiTheme.add(this, guardCard, UiTheme.primaryButton(this, "Test Intruder Capture now",
+                this::triggerTestIntruderCapture), 6);
+        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "View / Email Intruder Evidence Log",
+                this::showIntruderEvidenceDialog), 0);
+        UiTheme.add(this, pane, guardCard, 14);
+
+        UiTheme.add(this, pane, UiTheme.text(this, "Security posture audit", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        LinearLayout summaryCard = UiTheme.card(this);
+        LinearLayout header = UiTheme.horizontal(this);
+        securitySummaryTitle = UiTheme.text(this, "Checking device…", 17, UiTheme.TEXT_PRIMARY, true);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        header.addView(securitySummaryTitle, titleLp);
+        securitySummaryBadge = UiTheme.badge(this, "AUDIT", UiTheme.ORANGE);
+        header.addView(securitySummaryBadge);
+        UiTheme.add(this, summaryCard, header, 6);
+
+        securitySummaryDetail = UiTheme.text(this, "Local read-only configuration checks.", 13, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, summaryCard, securitySummaryDetail, 0);
+        UiTheme.add(this, pane, summaryCard, 12);
+
+        securityChecksContainer = UiTheme.vertical(this);
+        UiTheme.add(this, pane, securityChecksContainer, 8);
+
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Open Android security settings",
+                () -> openSetting(Settings.ACTION_SECURITY_SETTINGS)), 6);
+    }
+
+    private void buildHardwarePane(LinearLayout pane) {
+        UiTheme.add(this, pane, UiTheme.text(this, "Hardware & OS", 22, UiTheme.TEXT_PRIMARY, true), 10);
+
+        hwDeviceBody = addInfoCard(pane, "DEVICE & OPERATING SYSTEM");
+        hwComputeBody = addInfoCard(pane, "PROCESSOR, DISPLAY & SENSORS");
+        hwBatteryBody = addInfoCard(pane, "BATTERY HARDWARE");
+
+        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Open device info settings",
+                () -> openSetting(Settings.ACTION_DEVICE_INFO_SETTINGS)), 6);
+    }
+
+    private TextView addInfoCard(LinearLayout parent, String title) {
+        LinearLayout card = UiTheme.card(this);
+        UiTheme.add(this, card, UiTheme.text(this, title, 12, UiTheme.TEXT_MUTED, true), 6);
+        TextView body = UiTheme.text(this, "Loading…", 14, UiTheme.TEXT_PRIMARY, false);
+        body.setLineSpacing(UiTheme.dp(this, 3), 1f);
+        UiTheme.add(this, card, body, 0);
+        UiTheme.add(this, parent, card, 10);
+        return body;
+    }
+
+    private void refresh() {
+        DiagnosticSnapshot s = DiagnosticsReader.collect(this);
+        latestSnapshot = s;
+
+        // Overview
+        memValue.setText(DiagnosticsReader.formatGiB(s.memUsedBytes) + " / " + DiagnosticsReader.formatGiB(s.memTotalBytes)
+                + " (" + s.memPercent + "%)");
+        memBar.setProgress(s.memPercent);
+        updateSeverityBadge(memBadge, s.memSeverity, s.lowMemory ? "LOW MEM" : (s.memSeverity == DiagnosticSnapshot.Severity.OK ? "OK" : "HIGH"));
+
+        storageValue.setText(DiagnosticsReader.formatGiB(s.storageUsedBytes) + " / " + DiagnosticsReader.formatGiB(s.storageTotalBytes)
+                + " (" + s.storagePercent + "%)");
+        storageBar.setProgress(s.storagePercent);
+        updateSeverityBadge(storageBadge, s.storageSeverity,
+                s.storageSeverity == DiagnosticSnapshot.Severity.CRITICAL ? "CRITICAL"
+                        : (s.storageSeverity == DiagnosticSnapshot.Severity.WARN ? "HIGH" : "OK"));
+
+        if (s.batteryPresent) {
+            batteryValue.setText(s.batteryPercent + "%  ·  " + s.batteryStatus + " (" + s.batteryPlugged + ")");
+            batteryBar.setProgress(s.batteryPercent);
+            int healthColor = "Good".equals(s.batteryHealth) ? UiTheme.GREEN : UiTheme.AMBER;
+            UiTheme.updateBadge(this, batteryBadge, s.batteryHealth.toUpperCase(Locale.US), healthColor);
+        } else {
+            batteryValue.setText("Unavailable");
+            batteryBar.setProgress(0);
+            UiTheme.updateBadge(this, batteryBadge, "N/A", UiTheme.TEXT_MUTED);
+        }
+
+        if (s.hasTemperature) {
+            thermalValue.setText(String.format(Locale.US, "%.1f °C", s.batteryTempC));
+            updateSeverityBadge(thermalBadge, s.thermalSeverity,
+                    s.thermalSeverity == DiagnosticSnapshot.Severity.CRITICAL ? "HOT"
+                            : (s.thermalSeverity == DiagnosticSnapshot.Severity.WARN ? "WARM" : "NORMAL"));
+        } else {
+            thermalValue.setText("Unavailable");
+            UiTheme.updateBadge(this, thermalBadge, "N/A", UiTheme.TEXT_MUTED);
+        }
+
+        if (optimizeRamSummary != null) {
+            long availMem = Math.max(0L, s.memTotalBytes - s.memUsedBytes);
+            optimizeRamSummary.setText("RAM free: " + DiagnosticsReader.formatGiB(availMem)
+                    + " of " + DiagnosticsReader.formatGiB(s.memTotalBytes)
+                    + " (" + s.memPercent + "% used)");
+            updateSeverityBadge(optimizeRamBadge, s.memSeverity,
+                    s.lowMemory ? "LOW MEM" : (s.memSeverity == DiagnosticSnapshot.Severity.OK ? "GOOD" : "HIGH"));
+        }
+
+        // Security
+        int passCount = 0;
+        int warnCount = 0;
+        for (SecurityAuditor.AuditCheck c : s.securityChecks) {
+            if (c.status == SecurityAuditor.Status.PASS) passCount++;
+            if (c.status == SecurityAuditor.Status.WARN) warnCount++;
+        }
+        securitySummaryTitle.setText(warnCount == 0 ? "No warnings detected" : warnCount + " item(s) to review");
+        securitySummaryDetail.setText(passCount + " passed · " + warnCount + " warning(s) · " + s.securityChecks.size() + " total checks");
+        UiTheme.updateBadge(this, securitySummaryBadge,
+                warnCount == 0 ? "GOOD" : "REVIEW",
+                warnCount == 0 ? UiTheme.GREEN : UiTheme.AMBER);
+
+        securityChecksContainer.removeAllViews();
+        for (SecurityAuditor.AuditCheck c : s.securityChecks) {
+            LinearLayout card = UiTheme.card(this);
+            LinearLayout row = UiTheme.horizontal(this);
+            TextView title = UiTheme.text(this, c.title, 15, UiTheme.TEXT_PRIMARY, true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(title, lp);
+
+            int badgeColor = c.status == SecurityAuditor.Status.PASS ? UiTheme.GREEN
+                    : (c.status == SecurityAuditor.Status.WARN ? UiTheme.AMBER : UiTheme.TEXT_MUTED);
+            row.addView(UiTheme.badge(this, c.status.name(), badgeColor));
+            UiTheme.add(this, card, row, 4);
+
+            UiTheme.add(this, card, UiTheme.text(this, c.value, 14, UiTheme.ORANGE, true), 4);
+            UiTheme.add(this, card, UiTheme.text(this, c.detail, 12, UiTheme.TEXT_MUTED, false), 0);
+            UiTheme.add(this, securityChecksContainer, card, 8);
+        }
+
+        // Hardware
+        hwDeviceBody.setText(
+                "Manufacturer: " + s.manufacturer + "\n"
+                        + "Model: " + s.model + " (" + s.brand + ")\n"
+                        + "Android: " + s.androidVersion + " (API " + s.apiLevel + ")\n"
+                        + "Security patch: " + s.securityPatch + "\n"
+                        + "Build: " + s.buildType + " (" + s.buildTags + ")"
+        );
+        hwComputeBody.setText(
+                "SoC: " + s.socInfo + "\n"
+                        + "Supported ABIs: " + s.abis + "\n"
+                        + "Logical processors: " + s.processors + "\n"
+                        + "Display: " + s.displayInfo + "\n"
+                        + "Hardware sensors: " + s.sensorCount + "\n"
+                        + "Uptime since boot: " + DiagnosticsReader.formatUptime(s.uptimeMinutes)
+        );
+        hwBatteryBody.setText(
+                "Status: " + s.batteryStatus + " (" + s.batteryPlugged + ")\n"
+                        + "Health: " + s.batteryHealth + "\n"
+                        + "Voltage: " + s.batteryVoltageMv + " mV\n"
+                        + "Technology: " + s.batteryTechnology
+        );
+
+        String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date(s.timestampMs));
+        statusText.setText("Live readings • Last updated " + time);
+    }
+
+    private void optimizeMemoryAndRescan() {
+        System.gc();
+        refresh();
+        scanAppsAndRender();
+        Toast.makeText(this, "Memory trimmed & app list rescanned", Toast.LENGTH_SHORT).show();
+    }
+
+    private void scanAppsAndRender() {
+        latestAppScan = AppInspector.scan(this);
+        if (filterBloatBtn != null) {
+            filterBloatBtn.setText("Bloatware (" + latestAppScan.bloatware.size() + ")");
+            filterUserBtn.setText("User (" + latestAppScan.userApps.size() + ")");
+            filterDisabledBtn.setText("Disabled (" + latestAppScan.disabledApps.size() + ")");
+        }
+        selectAppCategory(currentAppCategory);
+    }
+
+    private void selectAppCategory(AppInspector.Category cat) {
+        currentAppCategory = cat;
+        styleTabButton(filterBloatBtn, cat == AppInspector.Category.BLOATWARE);
+        styleTabButton(filterUserBtn, cat == AppInspector.Category.USER_APPS);
+        styleTabButton(filterDisabledBtn, cat == AppInspector.Category.DISABLED);
+        renderAppList();
+        updateBatchControls();
+    }
+
+    private List<AppInspector.AppEntry> currentCategoryEntries() {
+        if (latestAppScan == null) return java.util.Collections.emptyList();
+        if (currentAppCategory == AppInspector.Category.BLOATWARE) {
+            return latestAppScan.bloatware;
+        } else if (currentAppCategory == AppInspector.Category.USER_APPS) {
+            return latestAppScan.userApps;
+        }
+        return latestAppScan.disabledApps;
+    }
+
+    private void renderAppList() {
+        if (appListContainer == null || latestAppScan == null) return;
+        appListContainer.removeAllViews();
+
+        List<AppInspector.AppEntry> entries = currentCategoryEntries();
+        String emptyMsg;
+        if (currentAppCategory == AppInspector.Category.BLOATWARE) {
+            emptyMsg = "No known bloatware packages detected among " + latestAppScan.totalScanned + " scanned apps.";
+        } else if (currentAppCategory == AppInspector.Category.USER_APPS) {
+            emptyMsg = "No user-installed apps found.";
+        } else {
+            emptyMsg = "No disabled apps found.";
+        }
+
+        if (entries.isEmpty()) {
+            LinearLayout empty = UiTheme.card(this);
+            UiTheme.add(this, empty, UiTheme.text(this, emptyMsg, 13, UiTheme.TEXT_MUTED, false), 0);
+            UiTheme.add(this, appListContainer, empty, 8);
+            return;
+        }
+
+        for (AppInspector.AppEntry entry : entries) {
+            LinearLayout card = UiTheme.card(this);
+
+            LinearLayout header = UiTheme.horizontal(this);
+            if (entry.canUninstall) {
+                CheckBox cb = new CheckBox(this);
+                cb.setChecked(selectedPackages.contains(entry.packageName));
+                cb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+                cb.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    if (isChecked) {
+                        selectedPackages.add(entry.packageName);
+                    } else {
+                        selectedPackages.remove(entry.packageName);
+                    }
+                    updateBatchControls();
+                });
+                header.addView(cb);
+            }
+            TextView title = UiTheme.text(this, entry.label, 15, UiTheme.TEXT_PRIMARY, true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            header.addView(title, lp);
+
+            String badgeLabel = !entry.enabled ? "DISABLED" : (entry.systemApp ? "SYSTEM" : "USER");
+            int badgeColor = !entry.enabled ? UiTheme.TEXT_MUTED
+                    : (entry.isBloatware() ? UiTheme.AMBER : UiTheme.GREEN);
+            header.addView(UiTheme.badge(this, badgeLabel, badgeColor));
+            UiTheme.add(this, card, header, 3);
+
+            UiTheme.add(this, card, UiTheme.text(this, entry.packageName, 12, UiTheme.TEXT_MUTED, false), 4);
+            if (entry.bloatReason != null) {
+                UiTheme.add(this, card, UiTheme.text(this, entry.bloatReason, 12, UiTheme.ORANGE, false), 6);
+            }
+
+            LinearLayout actions = UiTheme.horizontal(this);
+            Button stopOrDisable = UiTheme.secondaryButton(this,
+                    entry.systemApp ? "Force stop / Disable" : "Force stop / Info",
+                    () -> openAppDetails(entry.packageName));
+            stopOrDisable.setTextSize(13);
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            actions.addView(stopOrDisable, btnLp);
+
+            if (entry.canUninstall) {
+                Button uninstall = UiTheme.primaryButton(this,
+                        entry.updatedSystemApp ? "Uninstall updates" : "Uninstall",
+                        () -> requestUninstall(entry.packageName));
+                uninstall.setTextSize(13);
+                LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                uLp.leftMargin = UiTheme.dp(this, 8);
+                actions.addView(uninstall, uLp);
+            }
+
+            UiTheme.add(this, card, actions, 0);
+            UiTheme.add(this, appListContainer, card, 8);
+        }
+    }
+
+    private void openAppDetails(String packageName) {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.parse("package:" + packageName));
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open app settings for " + packageName, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void requestUninstall(String packageName) {
+        try {
+            Intent i = new Intent(Intent.ACTION_DELETE);
+            i.setData(Uri.parse("package:" + packageName));
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not start uninstall for " + packageName, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void selectAllUninstallable() {
+        for (AppInspector.AppEntry entry : currentCategoryEntries()) {
+            if (entry.canUninstall) {
+                selectedPackages.add(entry.packageName);
+            }
+        }
+        renderAppList();
+        updateBatchControls();
+    }
+
+    private void clearSelectedApps() {
+        selectedPackages.clear();
+        renderAppList();
+        updateBatchControls();
+    }
+
+    private void updateBatchControls() {
+        if (batchUninstallBtn == null) return;
+        int count = selectedPackages.size();
+        batchUninstallBtn.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+        batchUninstallBtn.setText("Uninstall selected (" + count + ")");
+    }
+
+    private void startBatchUninstall() {
+        if (selectedPackages.isEmpty()) return;
+        uninstallQueue.clear();
+        uninstallQueue.addAll(selectedPackages);
+        batchTotal = uninstallQueue.size();
+        launchNextBatchUninstall();
+    }
+
+    private void launchNextBatchUninstall() {
+        String pkg = uninstallQueue.poll();
+        if (pkg == null) {
+            selectedPackages.clear();
+            scanAppsAndRender();
+            Toast.makeText(this, "Batch uninstall finished (" + batchTotal + " processed)", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_DELETE);
+            i.setData(Uri.parse("package:" + pkg));
+            i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            startActivityForResult(i, REQ_BATCH_UNINSTALL);
+        } catch (Exception e) {
+            launchNextBatchUninstall();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_BATCH_UNINSTALL) {
+            launchNextBatchUninstall();
+        } else if (requestCode == REQ_DEVICE_ADMIN) {
+            refreshIntruderUi();
+        } else if (requestCode == REQ_INSTALL_UNKNOWN_SOURCES) {
+            if (pendingInstallApkUri != null && UpdateManager.canInstallPackages(this)) {
+                Uri uri = pendingInstallApkUri;
+                pendingInstallApkUri = null;
+                launchApkInstaller(uri);
+            }
+        } else if (requestCode == REQ_HASH_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            computeAndShowFileHash(data.getData());
+        } else if (requestCode == REQ_PICK_IMAGES_FOR_PDF && resultCode == RESULT_OK && data != null) {
+            pendingPdfImages.clear();
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                    Uri u = data.getClipData().getItemAt(i).getUri();
+                    if (u != null) pendingPdfImages.add(u);
+                }
+            } else if (data.getData() != null) {
+                pendingPdfImages.add(data.getData());
+            }
+            if (!pendingPdfImages.isEmpty()) {
+                createPdfDocument(REQ_CREATE_IMAGE_PDF, "ForgeSentinel_Images.pdf");
+            }
+        } else if (requestCode == REQ_CREATE_IMAGE_PDF && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            runImagesToPdf(data.getData());
+        } else if (requestCode == REQ_OPEN_TEXT_EDITOR && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            openUriInTextEditor(data.getData());
+        } else if (requestCode == REQ_CREATE_TEXT_PDF && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            runTextToPdf(data.getData());
+        } else if (requestCode == REQ_PICK_CLOUD_TREE && resultCode == RESULT_OK && data != null) {
+            Uri treeUri = data.getData();
+            if (treeUri != null) {
+                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                try {
+                    getContentResolver().takePersistableUriPermission(treeUri,
+                            flags == 0 ? (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION) : flags);
+                } catch (SecurityException ignored) {
+                    // Some providers do not support persistable flags; store URI anyway.
+                }
+                String label = treeUri.getLastPathSegment() != null ? treeUri.getLastPathSegment() : treeUri.toString();
+                BackupConfig.setSafTree(this, treeUri.toString(), label);
+                refreshBackupUi();
+                Toast.makeText(this, "Cloud folder linked", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_BACKUP_PERMISSIONS) {
+            startBackupTransfer(false);
+        } else if (requestCode == REQ_NOTIF_PERMISSION) {
+            startSentinelService();
+        } else if (requestCode == REQ_INTRUDER_PERMISSIONS) {
+            refreshIntruderUi();
+            Toast.makeText(this, "Intruder guard permissions updated", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void pickCloudFolder() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(intent, REQ_PICK_CLOUD_TREE);
+        } catch (Exception e) {
+            Toast.makeText(this, "No folder picker available on this device", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showWebDavDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 16);
+        box.setPadding(p, p, p, 0);
+
+        EditText urlInput = new EditText(this);
+        urlInput.setHint("https://cloud.example.com/remote.php/dav/files/user");
+        urlInput.setText(BackupConfig.getWebDavUrl(this));
+        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        box.addView(urlInput);
+
+        EditText userInput = new EditText(this);
+        userInput.setHint("Username (optional)");
+        userInput.setText(BackupConfig.getWebDavUser(this));
+        box.addView(userInput);
+
+        EditText tokenInput = new EditText(this);
+        tokenInput.setHint("App password / token (optional)");
+        tokenInput.setText(BackupConfig.getWebDavToken(this));
+        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(tokenInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Link WebDAV / Nextcloud")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String url = urlInput.getText().toString().trim();
+                    if (url.isEmpty()) {
+                        Toast.makeText(this, "Server URL cannot be empty", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    BackupConfig.setWebDav(this, url, userInput.getText().toString().trim(), tokenInput.getText().toString());
+                    refreshBackupUi();
+                    Toast.makeText(this, "WebDAV cloud linked", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void refreshBackupUi() {
+        if (backupDestBadge == null) return;
+        BackupConfig.DestinationType type = BackupConfig.getDestinationType(this);
+        if (type == BackupConfig.DestinationType.SAF_TREE) {
+            UiTheme.updateBadge(this, backupDestBadge, "LINKED", UiTheme.GREEN);
+            backupDestText.setText("Cloud Folder: " + BackupConfig.getSafLabel(this) + "\nSaves into /ForgeSentinelBackup/");
+            unlinkCloudBtn.setVisibility(View.VISIBLE);
+        } else if (type == BackupConfig.DestinationType.WEBDAV) {
+            UiTheme.updateBadge(this, backupDestBadge, "WEBDAV", UiTheme.GREEN);
+            backupDestText.setText("WebDAV Endpoint: " + BackupConfig.getWebDavUrl(this) + "\nUploads into /ForgeSentinelBackup/");
+            unlinkCloudBtn.setVisibility(View.VISIBLE);
+        } else {
+            UiTheme.updateBadge(this, backupDestBadge, "NOT LINKED", UiTheme.AMBER);
+            backupDestText.setText("Link a cloud drive folder (Drive, OneDrive, Nextcloud) or WebDAV server.");
+            unlinkCloudBtn.setVisibility(View.GONE);
+        }
+        if (!backupRunning && backupStatusText != null) {
+            backupStatusText.setText(BackupConfig.getLastBackupSummary(this));
+        }
+    }
+
+    private void startBackupTransfer(boolean silentIfUnpermitted) {
+        if (backupRunning) return;
+        if (BackupConfig.getDestinationType(this) == BackupConfig.DestinationType.NONE) {
+            if (!silentIfUnpermitted) {
+                Toast.makeText(this, "Link a cloud destination first", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+
+        List<String> missingPerms = collectMissingBackupPermissions();
+        if (!missingPerms.isEmpty()) {
+            if (!silentIfUnpermitted) {
+                requestPermissions(missingPerms.toArray(new String[0]), REQ_BACKUP_PERMISSIONS);
+            }
+            return;
+        }
+
+        backupRunning = true;
+        backupCancelFlag.set(false);
+        if (startBackupBtn != null) startBackupBtn.setEnabled(false);
+        if (cancelBackupBtn != null) cancelBackupBtn.setVisibility(View.VISIBLE);
+        if (backupProgressBar != null) {
+            backupProgressBar.setVisibility(View.VISIBLE);
+            backupProgressBar.setProgress(0);
+        }
+        if (backupStatusText != null) {
+            backupStatusText.setText("Scanning selected phone categories…");
+        }
+
+        backupExecutor.execute(() -> BackupEngine.runBackup(this, backupCancelFlag, new BackupEngine.Listener() {
+            @Override
+            public void onProgress(int processed, int total, String currentLabel, long bytesTransferred) {
+                handler.post(() -> {
+                    if (backupProgressBar != null && total > 0) {
+                        backupProgressBar.setProgress((int) Math.round(100.0 * processed / total));
+                    }
+                    if (backupStatusText != null) {
+                        backupStatusText.setText("Transferring (" + processed + "/" + total + "): " + currentLabel);
+                    }
+                });
+            }
+
+            @Override
+            public void onFinished(String summary, boolean cancelled) {
+                handler.post(() -> {
+                    backupRunning = false;
+                    if (startBackupBtn != null) startBackupBtn.setEnabled(true);
+                    if (cancelBackupBtn != null) cancelBackupBtn.setVisibility(View.GONE);
+                    if (backupProgressBar != null) backupProgressBar.setVisibility(View.GONE);
+                    if (backupStatusText != null) backupStatusText.setText(summary);
+                    Toast.makeText(MainActivity.this, summary, Toast.LENGTH_SHORT).show();
+                });
+            }
+        }));
+    }
+
+    private List<String> collectMissingBackupPermissions() {
+        List<String> missing = new ArrayList<>();
+        if (BackupConfig.isCategoryEnabled(this, BackupConfig.Category.CONTACTS)
+                && checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.READ_CONTACTS);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (BackupConfig.isCategoryEnabled(this, BackupConfig.Category.PHOTOS)
+                    && checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.READ_MEDIA_IMAGES);
+            }
+            if (BackupConfig.isCategoryEnabled(this, BackupConfig.Category.VIDEOS)
+                    && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.READ_MEDIA_VIDEO);
+            }
+            if (BackupConfig.isCategoryEnabled(this, BackupConfig.Category.AUDIO)
+                    && checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.READ_MEDIA_AUDIO);
+            }
+        } else {
+            boolean needsLegacyStorage = BackupConfig.isCategoryEnabled(this, BackupConfig.Category.PHOTOS)
+                    || BackupConfig.isCategoryEnabled(this, BackupConfig.Category.VIDEOS)
+                    || BackupConfig.isCategoryEnabled(this, BackupConfig.Category.DOCUMENTS)
+                    || BackupConfig.isCategoryEnabled(this, BackupConfig.Category.AUDIO);
+            if (needsLegacyStorage
+                    && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+            }
+        }
+        return missing;
+    }
+
+    private void updateSeverityBadge(TextView badge, DiagnosticSnapshot.Severity sev, String label) {
+        int color = sev == DiagnosticSnapshot.Severity.CRITICAL ? UiTheme.RED
+                : (sev == DiagnosticSnapshot.Severity.WARN ? UiTheme.AMBER : UiTheme.GREEN);
+        UiTheme.updateBadge(this, badge, label, color);
+    }
+
+    private void showScanDialog() {
+        refresh();
+        DiagnosticSnapshot s = latestSnapshot;
+        if (s == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Device diagnostic snapshot")
+                .setMessage(ReportFormatter.format(s, APP_VERSION))
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Copy", (d, w) -> copyReport())
+                .show();
+    }
+
+    private void copyReport() {
+        if (latestSnapshot == null) refresh();
+        String report = ReportFormatter.format(latestSnapshot, APP_VERSION);
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Forge Sentinel Report", report));
+            Toast.makeText(this, "Diagnostic report copied to clipboard", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareReport() {
+        if (latestSnapshot == null) refresh();
+        String report = ReportFormatter.format(latestSnapshot, APP_VERSION);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Forge Sentinel Mobile " + APP_VERSION + " Diagnostic Report");
+        send.putExtra(Intent.EXTRA_TEXT, report);
+        try {
+            startActivity(Intent.createChooser(send, "Share diagnostic report"));
+        } catch (Exception e) {
+            Toast.makeText(this, "No sharing app available", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openSetting(String action) {
+        try {
+            startActivity(new Intent(action));
+        } catch (Exception e) {
+            new AlertDialog.Builder(this)
+                    .setMessage("This settings screen is not available on your device.")
+                    .setPositiveButton("OK", null)
+                    .show();
+        }
+    }
+
+    private void onUpdateButtonClick() {
+        if (updateBusy) return;
+        if (availableRelease != null && availableRelease.updateAvailable) {
+            downloadAndInstallUpdate(availableRelease);
+        } else {
+            checkForUpdates(false);
+        }
+    }
+
+    private void checkForUpdates(boolean silent) {
+        if (updateBusy) return;
+        updateBusy = true;
+        if (!silent && updateBadge != null) {
+            UiTheme.updateBadge(this, updateBadge, "CHECKING", UiTheme.ORANGE);
+            updateStatusText.setText("Checking " + UpdateManager.getRepo(this) + "…");
+            updateActionBtn.setEnabled(false);
+        }
+
+        updateExecutor.execute(() -> {
+            try {
+                UpdateManager.ReleaseInfo info = UpdateManager.checkLatestSync(this, APP_VERSION);
+                handler.post(() -> {
+                    updateBusy = false;
+                    availableRelease = info;
+                    if (updateActionBtn != null) updateActionBtn.setEnabled(true);
+                    if (info.updateAvailable) {
+                        UiTheme.updateBadge(this, updateBadge, "UPDATE READY", UiTheme.ORANGE);
+                        updateStatusText.setText("New release " + info.tagName + " available (" + info.apkName + ").");
+                        updateActionBtn.setText("Update to " + info.tagName + " (one-press)");
+                    } else {
+                        UiTheme.updateBadge(this, updateBadge, "UP TO DATE", UiTheme.GREEN);
+                        updateStatusText.setText("You are on the latest release (" + APP_VERSION + ").");
+                        updateActionBtn.setText("Check for updates");
+                    }
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    updateBusy = false;
+                    if (updateActionBtn != null) updateActionBtn.setEnabled(true);
+                    if (!silent && updateBadge != null) {
+                        UiTheme.updateBadge(this, updateBadge, "ERROR", UiTheme.AMBER);
+                        updateStatusText.setText(e.getMessage() != null ? e.getMessage() : "Update check failed.");
+                    }
+                });
+            }
+        });
+    }
+
+    private void downloadAndInstallUpdate(UpdateManager.ReleaseInfo release) {
+        updateBusy = true;
+        UiTheme.updateBadge(this, updateBadge, "DOWNLOADING", UiTheme.ORANGE);
+        updateProgressBar.setVisibility(View.VISIBLE);
+        updateProgressBar.setProgress(0);
+        updateActionBtn.setEnabled(false);
+        updateStatusText.setText("Downloading " + release.apkName + "…");
+
+        updateExecutor.execute(() -> {
+            try {
+                Uri apkUri = UpdateManager.downloadAndVerifySync(this, release, APP_VERSION, new UpdateManager.DownloadListener() {
+                    @Override
+                    public void onProgress(int percent, long downloadedBytes, long totalBytes) {
+                        handler.post(() -> {
+                            updateProgressBar.setProgress(percent);
+                            updateStatusText.setText("Downloading " + release.tagName + " (" + percent + "%)…");
+                        });
+                    }
+
+                    @Override
+                    public void onComplete(Uri uri, String error) {}
+                });
+                handler.post(() -> {
+                    updateBusy = false;
+                    updateProgressBar.setVisibility(View.GONE);
+                    updateActionBtn.setEnabled(true);
+                    UiTheme.updateBadge(this, updateBadge, "READY TO INSTALL", UiTheme.GREEN);
+                    updateStatusText.setText("Downloaded " + release.tagName + ". Launching installer…");
+                    launchApkInstaller(apkUri);
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    updateBusy = false;
+                    updateProgressBar.setVisibility(View.GONE);
+                    updateActionBtn.setEnabled(true);
+                    UiTheme.updateBadge(this, updateBadge, "FAILED", UiTheme.RED);
+                    updateStatusText.setText(e.getMessage() != null ? e.getMessage() : "Update download failed.");
+                });
+            }
+        });
+    }
+
+    private void launchApkInstaller(Uri apkUri) {
+        if (!UpdateManager.canInstallPackages(this)) {
+            pendingInstallApkUri = apkUri;
+            new AlertDialog.Builder(this)
+                    .setTitle("Allow app installs")
+                    .setMessage("Grant Forge Sentinel permission to install updates from this source, then return to complete installation.")
+                    .setPositiveButton("Open settings", (d, w) -> {
+                        try {
+                            startActivityForResult(UpdateManager.installPermissionIntent(this), REQ_INSTALL_UNKNOWN_SOURCES);
+                        } catch (Exception e) {
+                            Toast.makeText(this, "Could not open install permission settings", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        try {
+            startActivity(UpdateManager.installApkIntent(apkUri));
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not launch APK installer", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showUpdateRepoDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 16);
+        box.setPadding(p, p, p, 0);
+
+        EditText repoInput = new EditText(this);
+        repoInput.setHint("owner/repo (e.g. Beans-Melon/Forge-Sentinel-Mobile)");
+        repoInput.setText(UpdateManager.getRepo(this));
+        box.addView(repoInput);
+
+        EditText tokenInput = new EditText(this);
+        tokenInput.setHint("Optional GitHub token (for private repos)");
+        tokenInput.setText(UpdateManager.getToken(this));
+        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(tokenInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("GitHub update source")
+                .setView(box)
+                .setPositiveButton("Save & check", (d, w) -> {
+                    UpdateManager.setConfig(this, repoInput.getText().toString(), tokenInput.getText().toString());
+                    availableRelease = null;
+                    checkForUpdates(false);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void openFileManagerDialog() {
+        if (!Environment.isExternalStorageManager()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("All files access")
+                    .setMessage("Grant 'All files access' to browse and manage /storage/emulated/0 directly inside Forge Sentinel, or continue to browse app storage.")
+                    .setPositiveButton("Grant access", (d, w) -> {
+                        try {
+                            Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                            i.setData(Uri.parse("package:" + getPackageName()));
+                            startActivity(i);
+                        } catch (Exception e) {
+                            openSetting(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                        }
+                    })
+                    .setNeutralButton("Browse app files", (d, w) -> showDirectoryBrowser(getFilesDir()))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        showDirectoryBrowser(Environment.getExternalStorageDirectory());
+    }
+
+    private void showDirectoryBrowser(File startDir) {
+        final File[] currentDir = {startDir != null && startDir.exists() ? startDir : getFilesDir()};
+
+        LinearLayout container = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 14);
+        container.setPadding(p, p, p, p);
+        container.setBackgroundColor(UiTheme.BG);
+
+        TextView pathText = UiTheme.text(this, currentDir[0].getAbsolutePath(), 12, UiTheme.ORANGE, true);
+        UiTheme.add(this, container, pathText, 8);
+
+        LinearLayout topActions = UiTheme.horizontal(this);
+        Button upBtn = UiTheme.secondaryButton(this, "↑ Up", null);
+        Button newFolderBtn = UiTheme.secondaryButton(this, "+ Folder", null);
+        Button newFileBtn = UiTheme.secondaryButton(this, "+ File", null);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        upBtn.setTextSize(12);
+        newFolderBtn.setTextSize(12);
+        newFileBtn.setTextSize(12);
+        topActions.addView(upBtn, bLp);
+        LinearLayout.LayoutParams bLp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        bLp2.leftMargin = UiTheme.dp(this, 6);
+        topActions.addView(newFolderBtn, bLp2);
+        topActions.addView(newFileBtn, bLp2);
+        UiTheme.add(this, container, topActions, 10);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout listBox = UiTheme.vertical(this);
+        scroll.addView(listBox);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(this, 380));
+        container.addView(scroll, sLp);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Forge Sentinel File Manager")
+                .setView(container)
+                .setPositiveButton("Close", null)
+                .create();
+
+        final Runnable[] renderRef = new Runnable[1];
+        renderRef[0] = () -> {
+            File dir = currentDir[0];
+            pathText.setText(dir.getAbsolutePath());
+            listBox.removeAllViews();
+
+            File[] raw = dir.listFiles();
+            if (raw == null) {
+                UiTheme.add(this, listBox, UiTheme.text(this, "Cannot read directory (permission denied).", 13, UiTheme.AMBER, false), 6);
+                return;
+            }
+            List<File> items = new ArrayList<>(Arrays.asList(raw));
+            items.sort((a, b) -> {
+                if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            });
+
+            if (items.isEmpty()) {
+                UiTheme.add(this, listBox, UiTheme.text(this, "Empty folder", 13, UiTheme.TEXT_MUTED, false), 6);
+                return;
+            }
+
+            for (File f : items) {
+                LinearLayout row = UiTheme.card(this);
+                String prefix = f.isDirectory() ? "[DIR] " : "";
+                UiTheme.add(this, row, UiTheme.text(this, prefix + f.getName(), 14,
+                        f.isDirectory() ? UiTheme.ORANGE : UiTheme.TEXT_PRIMARY, true), 2);
+                String meta = f.isDirectory() ? "Folder" : MobileTools.formatSize(f.length());
+                UiTheme.add(this, row, UiTheme.text(this, meta, 11, UiTheme.TEXT_MUTED, false), 0);
+                row.setOnClickListener(v -> {
+                    if (f.isDirectory()) {
+                        currentDir[0] = f;
+                        renderRef[0].run();
+                    } else {
+                        showFileActionsDialog(f, renderRef[0]);
+                    }
+                });
+                UiTheme.add(this, listBox, row, 6);
+            }
+        };
+
+        upBtn.setOnClickListener(v -> {
+            File parent = currentDir[0].getParentFile();
+            if (parent != null && parent.canRead()) {
+                currentDir[0] = parent;
+                renderRef[0].run();
+            }
+        });
+
+        newFolderBtn.setOnClickListener(v -> promptNameDialog("New folder name", "", name -> {
+            File target = new File(currentDir[0], name);
+            if (target.mkdirs()) {
+                renderRef[0].run();
+            } else {
+                Toast.makeText(this, "Could not create folder", Toast.LENGTH_SHORT).show();
+            }
+        }));
+
+        newFileBtn.setOnClickListener(v -> promptNameDialog("New text file name", "note.txt", name -> {
+            File target = new File(currentDir[0], name);
+            openTextEditorDialog(target.getName(), "", target, renderRef[0]);
+        }));
+
+        renderRef[0].run();
+        dialog.show();
+    }
+
+    private void showFileActionsDialog(File file, Runnable onChanged) {
+        String[] opts = {"Edit in Text Editor", "Convert text → PDF", "Compute SHA-256 / MD5", "Rename", "Delete"};
+        new AlertDialog.Builder(this)
+                .setTitle(file.getName())
+                .setItems(opts, (d, which) -> {
+                    if (which == 0) {
+                        String content = readFileTextSafe(file);
+                        openTextEditorDialog(file.getName(), content, file, onChanged);
+                    } else if (which == 1) {
+                        pendingPdfText = readFileTextSafe(file);
+                        createPdfDocument(REQ_CREATE_TEXT_PDF, file.getName() + ".pdf");
+                    } else if (which == 2) {
+                        computeAndShowFileHash(Uri.fromFile(file));
+                    } else if (which == 3) {
+                        promptNameDialog("Rename file", file.getName(), newName -> {
+                            File dest = new File(file.getParentFile(), newName);
+                            if (file.renameTo(dest)) {
+                                onChanged.run();
+                            } else {
+                                Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
+                            }
+                        });
+                    } else if (which == 4) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Delete " + file.getName() + "?")
+                                .setPositiveButton("Delete", (dd, ww) -> {
+                                    if (file.delete()) {
+                                        onChanged.run();
+                                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+                                    } else {
+                                        Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
+                                    }
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    }
+                })
+                .show();
+    }
+
+    private void promptNameDialog(String title, String initial, java.util.function.Consumer<String> onConfirm) {
+        EditText input = new EditText(this);
+        input.setText(initial);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(input)
+                .setPositiveButton("OK", (d, w) -> {
+                    String val = input.getText().toString().trim();
+                    if (!val.isEmpty()) onConfirm.accept(val);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void openCalculatorDialog() {
+        LinearLayout root = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 14);
+        root.setPadding(p, p, p, p);
+        root.setBackgroundColor(UiTheme.BG);
+
+        EditText exprInput = new EditText(this);
+        exprInput.setHint("e.g. (128 * 1024) / sqrt(16) + 2^8");
+        exprInput.setTextColor(UiTheme.TEXT_PRIMARY);
+        exprInput.setHintTextColor(UiTheme.TEXT_MUTED);
+        UiTheme.add(this, root, exprInput, 6);
+
+        TextView resultView = UiTheme.text(this, "= 0", 22, UiTheme.ORANGE, true);
+        UiTheme.add(this, root, resultView, 10);
+
+        String[][] rows = {
+                {"7", "8", "9", "/"},
+                {"4", "5", "6", "*"},
+                {"1", "2", "3", "-"},
+                {"0", ".", "(", ")"},
+                {"sqrt(", "^", "C", "+"}
+        };
+        for (String[] rowKeys : rows) {
+            LinearLayout row = UiTheme.horizontal(this);
+            for (int i = 0; i < rowKeys.length; i++) {
+                String k = rowKeys[i];
+                Button b = UiTheme.secondaryButton(this, k, () -> {
+                    if ("C".equals(k)) {
+                        exprInput.setText("");
+                        resultView.setText("= 0");
+                    } else {
+                        exprInput.append(k);
+                    }
+                });
+                b.setTextSize(13);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
+                row.addView(b, lp);
+            }
+            UiTheme.add(this, root, row, 4);
+        }
+
+        UiTheme.add(this, root, UiTheme.primaryButton(this, "Calculate (=)", () -> {
+            try {
+                resultView.setText("= " + CalculatorEngine.evaluateFormatted(exprInput.getText().toString()));
+            } catch (Exception e) {
+                resultView.setText("Error: " + e.getMessage());
+            }
+        }), 10);
+
+        TextView convOut = UiTheme.text(this, "Data size converter (enter a number above, tap unit):", 12, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, root, convOut, 6);
+        LinearLayout unitRow = UiTheme.horizontal(this);
+        String[] units = {"B", "KiB", "MiB", "GiB", "TiB"};
+        for (int i = 0; i < units.length; i++) {
+            String u = units[i];
+            Button ub = UiTheme.secondaryButton(this, u, () -> {
+                try {
+                    double v = CalculatorEngine.evaluate(exprInput.getText().toString());
+                    convOut.setText(CalculatorEngine.convertDataSize(v, u));
+                } catch (Exception e) {
+                    convOut.setText("Enter a valid number first.");
+                }
+            });
+            ub.setTextSize(11);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
+            unitRow.addView(ub, lp);
+        }
+        UiTheme.add(this, root, unitRow, 0);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Calculator & Data Converter")
+                .setView(root)
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void startImagesToPdf() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(i, REQ_PICK_IMAGES_FOR_PDF);
+        } catch (Exception e) {
+            Toast.makeText(this, "No image picker available", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void createPdfDocument(int reqCode, String defaultName) {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/pdf");
+            i.putExtra(Intent.EXTRA_TITLE, defaultName);
+            startActivityForResult(i, reqCode);
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot open PDF save dialog", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void runImagesToPdf(Uri outputUri) {
+        Toast.makeText(this, "Generating PDF…", Toast.LENGTH_SHORT).show();
+        backupExecutor.execute(() -> {
+            try {
+                int pages = PdfConverter.imagesToPdf(this, pendingPdfImages, outputUri);
+                handler.post(() -> Toast.makeText(this, "Saved PDF (" + pages + " page(s))", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(this, "PDF failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void runTextToPdf(Uri outputUri) {
+        Toast.makeText(this, "Generating PDF…", Toast.LENGTH_SHORT).show();
+        backupExecutor.execute(() -> {
+            try {
+                int pages = PdfConverter.textToPdf(this, pendingPdfText, outputUri);
+                handler.post(() -> Toast.makeText(this, "Saved PDF (" + pages + " page(s))", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(this, "PDF failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void pickTextFileForEditor() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/*");
+            startActivityForResult(i, REQ_OPEN_TEXT_EDITOR);
+        } catch (Exception e) {
+            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openUriInTextEditor(Uri uri) {
+        StringBuilder sb = new StringBuilder();
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append("\n");
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not read file", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        openTextEditorDialog("Document", sb.toString(), null, null);
+    }
+
+    private void openTextEditorDialog(String title, String initialText, File backingFile, Runnable onSaved) {
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 12);
+        box.setPadding(p, p, p, 0);
+        box.setBackgroundColor(UiTheme.BG);
+
+        EditText editor = new EditText(this);
+        editor.setText(initialText);
+        editor.setTextColor(UiTheme.TEXT_PRIMARY);
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setTextSize(13);
+        editor.setMinLines(10);
+        editor.setMaxLines(18);
+        editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        box.addView(editor);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("Editor: " + title)
+                .setView(box)
+                .setNeutralButton("Export PDF", (d, w) -> {
+                    pendingPdfText = editor.getText().toString();
+                    createPdfDocument(REQ_CREATE_TEXT_PDF, title + ".pdf");
+                })
+                .setNegativeButton("Close", null);
+
+        if (backingFile != null) {
+            b.setPositiveButton("Save", (d, w) -> {
+                try (FileOutputStream fos = new FileOutputStream(backingFile, false)) {
+                    fos.write(editor.getText().toString().getBytes(StandardCharsets.UTF_8));
+                    Toast.makeText(this, "Saved " + backingFile.getName(), Toast.LENGTH_SHORT).show();
+                    if (onSaved != null) onSaved.run();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        } else {
+            b.setPositiveButton("Copy text", (d, w) -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText(title, editor.getText().toString()));
+                    Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        b.show();
+    }
+
+    private String readFileTextSafe(File f) {
+        StringBuilder sb = new StringBuilder();
+        try (FileInputStream fis = new FileInputStream(f);
+             BufferedReader br = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
+            String line;
+            int lines = 0;
+            while ((line = br.readLine()) != null && lines < 1500) {
+                sb.append(line).append("\n");
+                lines++;
+            }
+        } catch (Exception e) {
+            return "Unable to read as UTF-8 text: " + e.getMessage();
+        }
+        return sb.toString();
+    }
+
+    private void refreshToolsNetwork() {
+        if (toolsNetworkBody != null) {
+            toolsNetworkBody.setText(MobileTools.inspectNetwork(this));
+        }
+    }
+
+    private void testToolsLatency() {
+        if (toolsLatencyText != null) {
+            toolsLatencyText.setText("Testing reachability…");
+        }
+        refreshToolsNetwork();
+        updateExecutor.execute(() -> {
+            String res = MobileTools.testConnectivityLatency();
+            handler.post(() -> {
+                if (toolsLatencyText != null) {
+                    toolsLatencyText.setText(res);
+                }
+            });
+        });
+    }
+
+    private void pickFileToHash() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_HASH_FILE);
+        } catch (Exception e) {
+            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void computeAndShowFileHash(Uri uri) {
+        Toast.makeText(this, "Computing SHA-256 & MD5…", Toast.LENGTH_SHORT).show();
+        backupExecutor.execute(() -> {
+            try {
+                MobileTools.FileHashes h = MobileTools.computeFileHashes(this, uri);
+                String msg = "File: " + h.fileName + "\nSize: " + MobileTools.formatSize(h.sizeBytes)
+                        + "\n\nSHA-256:\n" + h.sha256 + "\n\nMD5:\n" + h.md5;
+                handler.post(() -> new AlertDialog.Builder(this)
+                        .setTitle("File checksums")
+                        .setMessage(msg)
+                        .setPositiveButton("Close", null)
+                        .setNeutralButton("Copy SHA-256", (d, w) -> {
+                            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                            if (cm != null) {
+                                cm.setPrimaryClip(ClipData.newPlainText("SHA-256", h.sha256));
+                                Toast.makeText(this, "SHA-256 copied", Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                        .show());
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(this, "Hash failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void scanLargestFiles() {
+        if (toolsLargeFilesBody != null) {
+            toolsLargeFilesBody.setText("Scanning MediaStore…");
+        }
+        backupExecutor.execute(() -> {
+            List<MobileTools.LargeFile> files = MobileTools.findLargestFiles(this, 15);
+            StringBuilder sb = new StringBuilder();
+            if (files.isEmpty()) {
+                sb.append("No files ≥ 10 MiB found (or media/storage permission not yet granted in Backup tab).");
+            } else {
+                for (int i = 0; i < files.size(); i++) {
+                    MobileTools.LargeFile f = files.get(i);
+                    sb.append(i + 1).append(". ").append(f.name)
+                            .append(" — ").append(MobileTools.formatSize(f.sizeBytes)).append("\n");
+                }
+            }
+            String result = sb.toString().trim();
+            handler.post(() -> {
+                if (toolsLargeFilesBody != null) {
+                    toolsLargeFilesBody.setText(result);
+                }
+            });
+        });
+    }
+
+    private void launchDeadPixelTest() {
+        final int[] colors = {Color.RED, Color.GREEN, Color.BLUE, Color.WHITE, Color.BLACK};
+        final String[] names = {"Red", "Green", "Blue", "White", "Black"};
+        final int[] idx = {0};
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).create();
+        LinearLayout screen = UiTheme.vertical(this);
+        screen.setBackgroundColor(colors[0]);
+        TextView hint = UiTheme.text(this, "Red (1/5) — Tap anywhere to cycle colors", 14, Color.WHITE, true);
+        hint.setPadding(UiTheme.dp(this, 20), UiTheme.dp(this, 36), UiTheme.dp(this, 20), UiTheme.dp(this, 20));
+        screen.addView(hint);
+
+        screen.setOnClickListener(v -> {
+            idx[0]++;
+            if (idx[0] >= colors.length) {
+                dialog.dismiss();
+                return;
+            }
+            screen.setBackgroundColor(colors[idx[0]]);
+            hint.setTextColor(colors[idx[0]] == Color.WHITE ? Color.BLACK : Color.WHITE);
+            hint.setText(names[idx[0]] + " (" + (idx[0] + 1) + "/" + colors.length + ") — Tap to cycle");
+        });
+        dialog.setView(screen);
+        dialog.show();
+    }
+
+    private void showAllSensorsDialog() {
+        SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (sm == null) {
+            Toast.makeText(this, "Sensor service unavailable", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<Sensor> sensors = sm.getSensorList(Sensor.TYPE_ALL);
+        StringBuilder sb = new StringBuilder();
+        for (Sensor s : sensors) {
+            sb.append("• ").append(s.getName()).append("\n  ")
+                    .append(s.getVendor()).append(" · ").append(String.format(Locale.US, "%.2f mA", s.getPower())).append("\n");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hardware sensors (" + sensors.size() + ")")
+                .setMessage(sb.length() > 0 ? sb.toString().trim() : "No sensors reported.")
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void toggleBackgroundService() {
+        if (SentinelService.running) {
+            Intent stop = new Intent(this, SentinelService.class);
+            stop.setAction(SentinelService.ACTION_STOP);
+            startService(stop);
+            SentinelService.running = false;
+            refreshBackgroundServiceUi();
+            Toast.makeText(this, "Background monitor stopped", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF_PERMISSION);
+            return;
+        }
+        startSentinelService();
+    }
+
+    private void startSentinelService() {
+        startForegroundService(new Intent(this, SentinelService.class));
+        SentinelService.running = true;
+        refreshBackgroundServiceUi();
+        Toast.makeText(this, "Forge Sentinel is now running in the background", Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshBackgroundServiceUi() {
+        if (bgServiceBadge == null || bgServiceToggleBtn == null) return;
+        boolean running = SentinelService.running;
+        UiTheme.updateBadge(this, bgServiceBadge,
+                running ? "ACTIVE" : "STOPPED",
+                running ? UiTheme.GREEN : UiTheme.TEXT_MUTED);
+        bgServiceToggleBtn.setText(running ? "Stop background monitor" : "Start background monitor");
+        bgServiceStatusText.setText(running
+                ? "Running in background (15s live telemetry notification)."
+                : "Keeps live RAM, storage, battery & thermal monitoring active in the background.");
+    }
+
+    private void promptBiometricUnlock(boolean testOnly) {
+        BiometricPrompt.Builder builder = new BiometricPrompt.Builder(this)
+                .setTitle("Forge Sentinel Security")
+                .setSubtitle(testOnly ? "Biometric verification test" : "Authenticate to unlock Forge Sentinel")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+
+        BiometricPrompt prompt = builder.build();
+        prompt.authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+            @Override
+            public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                handler.post(() -> {
+                    if (rootContentView != null) {
+                        rootContentView.setVisibility(View.VISIBLE);
+                    }
+                    if (testOnly) {
+                        Toast.makeText(MainActivity.this, "Biometric verification succeeded", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+
+            @Override
+            public void onAuthenticationError(int errorCode, CharSequence errString) {
+                handler.post(() -> {
+                    if (testOnly) {
+                        Toast.makeText(MainActivity.this, "Biometric test: " + errString, Toast.LENGTH_SHORT).show();
+                    } else {
+                        finish();
+                    }
+                });
+            }
+        });
+    }
+
+    private void requestIntruderAdmin() {
+        if (IntruderConfig.isDeviceAdminActive(this)) {
+            Toast.makeText(this, "Device Admin is already active", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent i = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+            i.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, IntruderConfig.adminComponent(this));
+            i.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "Allows Forge Sentinel to count failed lockscreen unlock attempts and trigger Intruder Guard after 3 wrong PINs.");
+            startActivityForResult(i, REQ_DEVICE_ADMIN);
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not open Device Admin prompt", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void requestIntruderPermissions() {
+        List<String> needed = new ArrayList<>();
+        String[] perms = {
+                Manifest.permission.CAMERA,
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.RECEIVE_SMS,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+        };
+        for (String p : perms) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(p);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (needed.isEmpty()) {
+            Toast.makeText(this, "All Intruder Guard permissions are already granted", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        requestPermissions(needed.toArray(new String[0]), REQ_INTRUDER_PERMISSIONS);
+    }
+
+    private void showWebhookDialog() {
+        EditText input = new EditText(this);
+        input.setHint("https://your-endpoint.example.com/intruder-alert");
+        input.setText(IntruderConfig.getAlertWebhookUrl(this));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this)
+                .setTitle("Intruder Alert Webhook URL")
+                .setMessage("Forge Sentinel will POST JSON (device, failed attempts, GPS coordinates, Google Maps link, capture status) here on trigger.")
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    IntruderConfig.setAlertWebhookUrl(this, input.getText().toString());
+                    refreshIntruderUi();
+                    Toast.makeText(this, "Webhook saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void triggerTestIntruderCapture() {
+        Intent svc = new Intent(this, IntruderCaptureService.class);
+        svc.putExtra(IntruderCaptureService.EXTRA_ATTEMPTS, IntruderConfig.getThreshold(this));
+        svc.putExtra(IntruderCaptureService.EXTRA_SIMULATED, true);
+        startForegroundService(svc);
+        Toast.makeText(this, "Running Intruder Capture test (front, rear, 5s video, GPS)…", Toast.LENGTH_LONG).show();
+    }
+
+    private void showIntruderEvidenceDialog() {
+        List<File> events = IntruderConfig.listEvidenceFolders(this);
+        if (events.isEmpty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Intruder Evidence Log")
+                    .setMessage("No intruder events recorded yet.")
+                    .setPositiveButton("Close", null)
+                    .show();
+            return;
+        }
+        String[] names = new String[events.size()];
+        for (int i = 0; i < events.size(); i++) {
+            names[i] = events.get(i).getName();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Intruder Evidence Log (" + events.size() + ")")
+                .setItems(names, (d, which) -> {
+                    File dir = events.get(which);
+                    File report = new File(dir, "report.txt");
+                    String msg = report.exists() ? readFileTextSafe(report) : ("Folder: " + dir.getAbsolutePath());
+                    new AlertDialog.Builder(this)
+                            .setTitle("Event " + dir.getName())
+                            .setMessage(msg)
+                            .setPositiveButton("Close", null)
+                            .setNeutralButton("Email evidence", (dd, ww) -> emailEvidenceFolder(dir, msg))
+                            .show();
+                })
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void emailEvidenceFolder(File dir, String reportText) {
+        ArrayList<Uri> uris = new ArrayList<>();
+        String[] names = {"front.jpg", "rear.jpg", "video_5s.mp4", "report.txt"};
+        for (String n : names) {
+            File f = new File(dir, n);
+            if (f.exists() && f.length() > 0) {
+                uris.add(ApkFileProvider.uriForEvidenceFile(getPackageName(), dir.getName(), n));
+            }
+        }
+        Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE);
+        send.setType("*/*");
+        String to = IntruderConfig.getAlertEmail(this);
+        if (!to.isEmpty()) {
+            send.putExtra(Intent.EXTRA_EMAIL, new String[]{to});
+        }
+        send.putExtra(Intent.EXTRA_SUBJECT, "Forge Sentinel Intruder Evidence — " + dir.getName());
+        send.putExtra(Intent.EXTRA_TEXT, reportText);
+        send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(Intent.createChooser(send, "Send intruder evidence"));
+        } catch (Exception e) {
+            Toast.makeText(this, "No email app available", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showEmailAlertDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 16);
+        box.setPadding(p, p, p, 0);
+
+        EditText toInput = new EditText(this);
+        toInput.setHint("Alert recipient email (e.g. you@gmail.com)");
+        toInput.setText(IntruderConfig.getAlertEmail(this));
+        toInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        box.addView(toInput);
+
+        EditText hostInput = new EditText(this);
+        hostInput.setHint("SMTP host (optional for auto-send, e.g. smtp.gmail.com)");
+        hostInput.setText(IntruderConfig.getSmtpHost(this));
+        box.addView(hostInput);
+
+        EditText portInput = new EditText(this);
+        portInput.setHint("SMTP SSL port (default 465)");
+        portInput.setText(String.valueOf(IntruderConfig.getSmtpPort(this)));
+        portInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.addView(portInput);
+
+        EditText userInput = new EditText(this);
+        userInput.setHint("SMTP sender email");
+        userInput.setText(IntruderConfig.getSmtpUser(this));
+        userInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        box.addView(userInput);
+
+        EditText passInput = new EditText(this);
+        passInput.setHint("SMTP App Password (for background auto-send)");
+        passInput.setText(IntruderConfig.getSmtpPassword(this));
+        passInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(passInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Alert Email & SMTP")
+                .setMessage("Enter your alert email. Add SMTP credentials (e.g. Gmail App Password) for automatic background sending.")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    int port = 465;
+                    try {
+                        port = Integer.parseInt(portInput.getText().toString().trim());
+                    } catch (Exception ignored) {}
+                    IntruderConfig.setEmailConfig(
+                            this,
+                            toInput.getText().toString(),
+                            hostInput.getText().toString(),
+                            port,
+                            userInput.getText().toString(),
+                            passInput.getText().toString()
+                    );
+                    refreshIntruderUi();
+                    Toast.makeText(this, "Alert email settings saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showEmergencyPasswordDialog() {
+        EditText input = new EditText(this);
+        input.setHint("Predetermined secret password");
+        input.setText(IntruderConfig.getEmergencyPassword(this));
+        new AlertDialog.Builder(this)
+                .setTitle("Predetermined Emergency Password")
+                .setMessage("Text this password to your phone via SMS:\n"
+                        + "• <PASS> BEEP — Loud max-volume alarm\n"
+                        + "• <PASS> LOCK — Lock phone + Lockdown + Capture\n"
+                        + "• <PASS> LOCATE — Capture GPS/photos & email")
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    IntruderConfig.setEmergencyPassword(this, input.getText().toString());
+                    refreshIntruderUi();
+                    Toast.makeText(this, "Emergency password saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void promptEmergencyPasswordUnlock() {
+        EditText input = new EditText(this);
+        input.setHint("Enter predetermined password");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Phone in Lockdown Mode")
+                .setMessage("Enter your predetermined emergency password or use Biometrics to clear lockdown.")
+                .setCancelable(false)
+                .setView(input)
+                .setPositiveButton("Unlock", (d, w) -> {
+                    String expected = IntruderConfig.getEmergencyPassword(this);
+                    if (expected.isEmpty() || expected.equals(input.getText().toString().trim())) {
+                        IntruderConfig.setLockdownActive(this, false);
+                        if (rootContentView != null) rootContentView.setVisibility(View.VISIBLE);
+                        Toast.makeText(this, "Lockdown cleared", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "Incorrect password", Toast.LENGTH_SHORT).show();
+                        promptEmergencyPasswordUnlock();
+                    }
+                })
+                .setNeutralButton("Use Biometrics", (d, w) -> {
+                    IntruderConfig.setLockdownActive(this, false);
+                    promptBiometricUnlock(false);
+                })
+                .show();
+    }
+
+    private void toggleLoudBeep() {
+        if (AlarmBeepService.ringing) {
+            Intent stop = new Intent(this, AlarmBeepService.class);
+            stop.setAction(AlarmBeepService.ACTION_STOP);
+            startService(stop);
+            Toast.makeText(this, "Loud alarm stopped", Toast.LENGTH_SHORT).show();
+        } else {
+            startForegroundService(new Intent(this, AlarmBeepService.class));
+            Toast.makeText(this, "Playing loud alarm beep…", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void triggerPhoneLockdown() {
+        if (!IntruderConfig.isDeviceAdminActive(this)) {
+            Toast.makeText(this, "Activate Device Admin first to lock the phone", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        IntruderConfig.setLockdownActive(this, true);
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        if (dpm != null) {
+            dpm.lockNow();
+        }
+    }
+
+    private void refreshIntruderUi() {
+        if (intruderBadge == null || intruderStatusText == null) return;
+        boolean admin = IntruderConfig.isDeviceAdminActive(this);
+        boolean armed = admin && IntruderConfig.isGuardEnabled(this);
+        boolean cam = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        boolean loc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+
+        UiTheme.updateBadge(this, intruderBadge,
+                armed ? "ARMED" : (admin ? "PAUSED" : "SETUP"),
+                armed ? UiTheme.GREEN : UiTheme.AMBER);
+
+        if (intruderAdminBtn != null) {
+            intruderAdminBtn.setText(admin ? "Device Admin active (watching PINs)" : "Activate Device Admin (Watch Unlock)");
+        }
+        int events = IntruderConfig.listEvidenceFolders(this).size();
+        String email = IntruderConfig.getAlertEmail(this);
+        String smsPass = IntruderConfig.getEmergencyPassword(this);
+        intruderStatusText.setText("Threshold: " + IntruderConfig.getThreshold(this) + " wrong PINs · Camera: "
+                + (cam ? "Ready" : "Missing") + " · GPS: " + (loc ? "Ready" : "Missing")
+                + "\nAlert email: " + (email.isEmpty() ? "Not set" : email)
+                + " · SMS Secret: " + (smsPass.isEmpty() ? "Not set" : "Configured")
+                + " · Events logged: " + events);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        active = true;
+        refreshBackgroundServiceUi();
+        refreshIntruderUi();
+        handler.removeCallbacks(tick);
+        handler.post(tick);
+        if (currentTab == Tab.OPTIMIZE && uninstallQueue.isEmpty()) {
+            scanAppsAndRender();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        active = false;
+        handler.removeCallbacks(tick);
+        super.onStop();
+    }
 }
