@@ -26,7 +26,10 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle :app:assembleDebug --no-daemon
+      - name: Read app version
+        id: ver
+        run: echo "version=$(grep -oP "versionName '\K[^']+" app/build.gradle)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: Forge-Sentinel-Mobile-v0.20-debug
-          path: app/build/outputs/apk/debug/Forge-Sentinel-Mobile-v0.20-debug.apk
+          name: Forge-Sentinel-Mobile-v${{ steps.ver.outputs.version }}-debug
+          path: app/build/outputs/apk/debug/Forge-Sentinel-Mobile-v*-debug.apk

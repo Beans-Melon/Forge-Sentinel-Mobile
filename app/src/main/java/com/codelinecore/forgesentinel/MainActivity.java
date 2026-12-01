@@ -64,7 +64,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Main tabbed dashboard for Forge Sentinel Mobile.
  */
 public class MainActivity extends Activity {
-    private static final String APP_VERSION = "v0.20";
+    private String appVersion = "v0.21";
     private static final long POLL_INTERVAL_MS = 2000L;
     private static final int REQ_BATCH_UNINSTALL = 4201;
     private static final int REQ_PICK_CLOUD_TREE = 4202;
@@ -199,6 +199,12 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (vn != null && !vn.trim().isEmpty()) {
+                appVersion = "v" + vn.trim();
+            }
+        } catch (Exception ignored) {}
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
@@ -285,7 +291,7 @@ public class MainActivity extends Activity {
         root.addView(logo, lp);
 
         UiTheme.add(this, root,
-                UiTheme.text(this, "MOBILE EDITION  •  " + APP_VERSION, 12, UiTheme.TEXT_MUTED, true),
+                UiTheme.text(this, "MOBILE EDITION  •  " + appVersion, 12, UiTheme.TEXT_MUTED, true),
                 12);
     }
 
@@ -389,7 +395,7 @@ public class MainActivity extends Activity {
         TextView updateTitle = UiTheme.text(this, "APP UPDATES (GITHUB RELEASES)", 12, UiTheme.TEXT_MUTED, true);
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         updateHeader.addView(updateTitle, uLp);
-        updateBadge = UiTheme.badge(this, APP_VERSION.toUpperCase(Locale.US), UiTheme.TEXT_MUTED);
+        updateBadge = UiTheme.badge(this, appVersion.toUpperCase(Locale.US), UiTheme.TEXT_MUTED);
         updateHeader.addView(updateBadge);
         UiTheme.add(this, updateCard, updateHeader, 6);
 
@@ -1299,7 +1305,7 @@ public class MainActivity extends Activity {
         if (s == null) return;
         new AlertDialog.Builder(this)
                 .setTitle("Device diagnostic snapshot")
-                .setMessage(ReportFormatter.format(s, APP_VERSION))
+                .setMessage(ReportFormatter.format(s, appVersion))
                 .setPositiveButton("Close", null)
                 .setNeutralButton("Copy", (d, w) -> copyReport())
                 .show();
@@ -1307,7 +1313,7 @@ public class MainActivity extends Activity {
 
     private void copyReport() {
         if (latestSnapshot == null) refresh();
-        String report = ReportFormatter.format(latestSnapshot, APP_VERSION);
+        String report = ReportFormatter.format(latestSnapshot, appVersion);
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("Forge Sentinel Report", report));
@@ -1317,10 +1323,10 @@ public class MainActivity extends Activity {
 
     private void shareReport() {
         if (latestSnapshot == null) refresh();
-        String report = ReportFormatter.format(latestSnapshot, APP_VERSION);
+        String report = ReportFormatter.format(latestSnapshot, appVersion);
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
-        send.putExtra(Intent.EXTRA_SUBJECT, "Forge Sentinel Mobile " + APP_VERSION + " Diagnostic Report");
+        send.putExtra(Intent.EXTRA_SUBJECT, "Forge Sentinel Mobile " + appVersion + " Diagnostic Report");
         send.putExtra(Intent.EXTRA_TEXT, report);
         try {
             startActivity(Intent.createChooser(send, "Share diagnostic report"));
@@ -1360,7 +1366,7 @@ public class MainActivity extends Activity {
 
         updateExecutor.execute(() -> {
             try {
-                UpdateManager.ReleaseInfo info = UpdateManager.checkLatestSync(this, APP_VERSION);
+                UpdateManager.ReleaseInfo info = UpdateManager.checkLatestSync(this, appVersion);
                 handler.post(() -> {
                     updateBusy = false;
                     availableRelease = info;
@@ -1371,7 +1377,7 @@ public class MainActivity extends Activity {
                         updateActionBtn.setText("Update to " + info.tagName + " (one-press)");
                     } else {
                         UiTheme.updateBadge(this, updateBadge, "UP TO DATE", UiTheme.GREEN);
-                        updateStatusText.setText("You are on the latest release (" + APP_VERSION + ").");
+                        updateStatusText.setText("You are on the latest release (" + appVersion + ").");
                         updateActionBtn.setText("Check for updates");
                     }
                 });
@@ -1398,7 +1404,7 @@ public class MainActivity extends Activity {
 
         updateExecutor.execute(() -> {
             try {
-                Uri apkUri = UpdateManager.downloadAndVerifySync(this, release, APP_VERSION, new UpdateManager.DownloadListener() {
+                Uri apkUri = UpdateManager.downloadAndVerifySync(this, release, appVersion, new UpdateManager.DownloadListener() {
                     @Override
                     public void onProgress(int percent, long downloadedBytes, long totalBytes) {
                         handler.post(() -> {
