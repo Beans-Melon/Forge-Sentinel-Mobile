@@ -95,6 +95,49 @@ final class UpdateManager {
     static ReleaseInfo checkLatestSync(Context ctx, String currentVersion) throws Exception {
         String repo = getRepo(ctx);
         String apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
+        HttpURLConnection conn = openApiConn(ctx, apiUrl, currentVersion);
+
+        int code = conn.getResponseCode();
+        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        String body = readAll(stream);
+        conn.disconnect();
+
+        if (code >= 200 && code < 300) {
+            JSONObject json = new JSONObject(body);
+            ReleaseInfo info = parseReleaseObject(ctx, repo, json, currentVersion);
+            if (info != null) {
+                return info;
+            }
+        } else if (code != 404) {
+            throw new IllegalStateException("GitHub API returned HTTP " + code);
+        }
+
+        // Fallback: scan recent releases for an .apk asset (e.g. if latest is a Windows release or tag is prerelease)
+        String listUrl = "https://api.github.com/repos/" + repo + "/releases?per_page=10";
+        HttpURLConnection listConn = openApiConn(ctx, listUrl, currentVersion);
+        int listCode = listConn.getResponseCode();
+        InputStream listStream = listCode >= 200 && listCode < 300 ? listConn.getInputStream() : listConn.getErrorStream();
+        String listBody = readAll(listStream);
+        listConn.disconnect();
+
+        if (listCode == 404) {
+            throw new IllegalStateException("Repo " + repo + " not found or is private. Add a GitHub token in Update source settings.");
+        }
+        if (listCode < 200 || listCode >= 300) {
+            throw new IllegalStateException("GitHub API returned HTTP " + listCode);
+        }
+
+        JSONArray arr = new JSONArray(listBody);
+        for (int i = 0; i < arr.length(); i++) {
+            ReleaseInfo info = parseReleaseObject(ctx, repo, arr.getJSONObject(i), currentVersion);
+            if (info != null) {
+                return info;
+            }
+        }
+        throw new IllegalStateException("No published release with an .apk asset found in " + repo + ".");
+    }
+
+    private static HttpURLConnection openApiConn(Context ctx, String apiUrl, String currentVersion) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(apiUrl).openConnection();
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(10000);
@@ -102,22 +145,12 @@ final class UpdateManager {
         conn.setRequestProperty("Accept", "application/vnd.github+json");
         conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/" + normalizeVersion(currentVersion));
         applyAuth(ctx, conn);
+        return conn;
+    }
 
-        int code = conn.getResponseCode();
-        InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-        String body = readAll(stream);
-        conn.disconnect();
-
-        if (code == 404) {
-            throw new IllegalStateException("No published release found for " + repo + " (or repo is private without token).");
-        }
-        if (code < 200 || code >= 300) {
-            throw new IllegalStateException("GitHub API returned HTTP " + code);
-        }
-
-        JSONObject json = new JSONObject(body);
-        if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
-            throw new IllegalStateException("Latest release is draft or prerelease.");
+    private static ReleaseInfo parseReleaseObject(Context ctx, String repo, JSONObject json, String currentVersion) throws Exception {
+        if (json.optBoolean("draft", false)) {
+            return null;
         }
 
         String tagName = json.optString("tag_name", "");
@@ -157,7 +190,7 @@ final class UpdateManager {
         }
 
         if (downloadUrl == null || downloadUrl.isEmpty()) {
-            throw new IllegalStateException("Release " + tagName + " has no .apk asset.");
+            return null;
         }
 
         boolean newer = compareVersions(remoteVersion, normalizeVersion(currentVersion)) > 0;
