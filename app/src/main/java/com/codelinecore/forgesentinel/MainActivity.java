@@ -365,8 +365,9 @@ public class MainActivity extends Activity {
     private void buildOverviewPane(LinearLayout pane) {
         UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Device overview"), 8);
         UiTheme.add(this, pane, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)),
-                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog)), 12);
+                UiTheme.primaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
+                UiTheme.primaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY))), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Full-Screen File Manager →", this::openFileManagerDialog), 12);
 
         memBar = UiTheme.meter(this);
         memBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
@@ -599,7 +600,9 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, fmCard, 10);
 
         LinearLayout segCard = UiTheme.card(this);
-        UiTheme.add(this, segCard, UiTheme.text(this, "32-SEGMENT DOWNLOAD ACCELERATOR", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, segCard, UiTheme.text(this, "FS BROWSER & 32-SEGMENT DOWNLOADER", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, segCard, UiTheme.primaryButton(this, "Open FS Browser (32-Segment Downloads) →",
+                () -> startActivity(new Intent(this, BrowserActivity.class))), 8);
         segUrlInput = new EditText(this);
         segUrlInput.setHint("https://example.com/file.zip");
         segUrlInput.setTextColor(UiTheme.TEXT_PRIMARY);
