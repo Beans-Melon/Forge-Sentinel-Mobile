@@ -4,4 +4,9 @@ android {
  compileSdk 35
  defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 20; versionName '0.20' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ applicationVariants.all { variant ->
+  variant.outputs.all {
+   outputFileName = "Forge-Sentinel-Mobile-v${defaultConfig.versionName}-${variant.buildType.name}.apk"
+  }
+ }
 }

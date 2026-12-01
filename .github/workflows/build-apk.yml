@@ -29,4 +29,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Forge-Sentinel-Mobile-v0.20-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/Forge-Sentinel-Mobile-v0.20-debug.apk
