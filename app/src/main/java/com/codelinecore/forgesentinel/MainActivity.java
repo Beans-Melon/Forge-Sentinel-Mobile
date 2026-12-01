@@ -354,9 +354,10 @@ public class MainActivity extends Activity {
     }
 
     private void buildOverviewPane(LinearLayout pane) {
-        UiTheme.add(this, pane, UiTheme.text(this, "Device overview", 22, UiTheme.TEXT_PRIMARY, true), 10);
-        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Open Security & Anti-Theft Guard →",
-                () -> selectTab(Tab.SECURITY)), 12);
+        UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Device overview"), 8);
+        UiTheme.add(this, pane, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)),
+                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog)), 12);
 
         memBar = UiTheme.meter(this);
         memBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
@@ -389,7 +390,7 @@ public class MainActivity extends Activity {
         UiTheme.add(this, updateCard, updateProgressBar, 6);
         updateActionBtn = UiTheme.primaryButton(this, "Check for updates", this::onUpdateButtonClick);
         UiTheme.add(this, updateCard, updateActionBtn, 6);
-        UiTheme.add(this, updateCard, UiTheme.secondaryButton(this, "Update source settings", this::showUpdateRepoDialog), 0);
+        UiTheme.add(this, updateCard, UiTheme.compactButton(this, "Update source settings", this::showUpdateRepoDialog), 0);
         UiTheme.add(this, pane, updateCard, 10);
 
         LinearLayout bgCard = UiTheme.card(this);
@@ -416,16 +417,20 @@ public class MainActivity extends Activity {
 
         bgServiceToggleBtn = UiTheme.primaryButton(this, "Start background monitor", this::toggleBackgroundService);
         UiTheme.add(this, bgCard, bgServiceToggleBtn, 0);
-        UiTheme.add(this, pane, bgCard, 10);
+        UiTheme.add(this, pane, bgCard, 12);
 
-        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Refresh now", this::refresh), 8);
-        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Diagnostic snapshot", this::showScanDialog), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Copy diagnostic report", this::copyReport), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Share diagnostic report", this::shareReport), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Android storage settings",
-                () -> openSetting(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open battery settings",
-                () -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS)), 6);
+        LinearLayout quickCard = UiTheme.card(this);
+        UiTheme.add(this, quickCard, UiTheme.text(this, "QUICK ACTIONS & REPORTS", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, quickCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Refresh now", this::refresh),
+                UiTheme.compactButton(this, "Snapshot", this::showScanDialog)), 8);
+        UiTheme.add(this, quickCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Copy report", this::copyReport),
+                UiTheme.compactButton(this, "Share report", this::shareReport)), 8);
+        UiTheme.add(this, quickCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Storage settings", () -> openSetting(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)),
+                UiTheme.compactButton(this, "Battery settings", () -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS))), 0);
+        UiTheme.add(this, pane, quickCard, 6);
     }
 
     private TextView addMetricCard(LinearLayout parent, String label, TextView badge, ProgressBar bar) {
@@ -574,34 +579,28 @@ public class MainActivity extends Activity {
     }
 
     private void buildToolsPane(LinearLayout pane) {
-        UiTheme.add(this, pane, UiTheme.text(this, "Sentinel Tools", 22, UiTheme.TEXT_PRIMARY, true), 10);
+        UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Sentinel Tools"), 10);
 
         LinearLayout fmCard = UiTheme.card(this);
-        UiTheme.add(this, fmCard, UiTheme.text(this, "DIRECT FILE MANAGER", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, fmCard, UiTheme.text(this, "FULL-SCREEN FILE MANAGER", 12, UiTheme.TEXT_MUTED, true), 6);
         UiTheme.add(this, fmCard, UiTheme.text(this,
-                "Browse device folders directly, create folders/files, rename, delete, edit text, or convert to PDF.",
-                13, UiTheme.TEXT_MUTED, false), 8);
-        UiTheme.add(this, fmCard, UiTheme.primaryButton(this, "Open File Manager", this::openFileManagerDialog), 0);
+                "Full-window file browser with quick storage chips, search, sort, create, rename, delete, duplicate, SHA-256, text editor, and PDF export.",
+                13, UiTheme.TEXT_PRIMARY, false), 10);
+        UiTheme.add(this, fmCard, UiTheme.primaryButton(this, "Open Full-Screen File Manager →", this::openFileManagerDialog), 0);
         UiTheme.add(this, pane, fmCard, 10);
 
-        LinearLayout calcCard = UiTheme.card(this);
-        UiTheme.add(this, calcCard, UiTheme.text(this, "CALCULATOR & DATA CONVERTER", 12, UiTheme.TEXT_MUTED, true), 6);
-        UiTheme.add(this, calcCard, UiTheme.text(this,
-                "Scientific expression calculator (sqrt, sin, cos, log, ^) and B/KiB/MiB/GiB/TiB converter.",
-                13, UiTheme.TEXT_MUTED, false), 8);
-        UiTheme.add(this, calcCard, UiTheme.primaryButton(this, "Open Calculator", this::openCalculatorDialog), 0);
-        UiTheme.add(this, pane, calcCard, 10);
-
-        LinearLayout pdfCard = UiTheme.card(this);
-        UiTheme.add(this, pdfCard, UiTheme.text(this, "PDF CONVERTER & TEXT EDITOR", 12, UiTheme.TEXT_MUTED, true), 6);
-        UiTheme.add(this, pdfCard, UiTheme.text(this,
-                "Convert multiple images or text/notes into paginated A4 PDFs, or edit text/code files directly.",
-                13, UiTheme.TEXT_MUTED, false), 8);
-        UiTheme.add(this, pdfCard, UiTheme.primaryButton(this, "Images → PDF Converter", this::startImagesToPdf), 6);
-        UiTheme.add(this, pdfCard, UiTheme.secondaryButton(this, "Open Text / Code Editor (New)",
-                () -> openTextEditorDialog("Untitled.txt", "", null, null)), 6);
-        UiTheme.add(this, pdfCard, UiTheme.secondaryButton(this, "Pick text file to edit / export PDF", this::pickTextFileForEditor), 0);
-        UiTheme.add(this, pane, pdfCard, 10);
+        LinearLayout suiteCard = UiTheme.card(this);
+        UiTheme.add(this, suiteCard, UiTheme.text(this, "PRODUCTIVITY & CONVERTERS", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Calculator & Units", this::openCalculatorDialog),
+                UiTheme.primaryButton(this, "Images → PDF", this::startImagesToPdf)), 8);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "New Text / Note", () -> openTextEditorDialog("Untitled.txt", "", null, null)),
+                UiTheme.compactButton(this, "Open Text → PDF", this::pickTextFileForEditor)), 8);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash),
+                UiTheme.compactButton(this, "Dead-Pixel Test", this::launchDeadPixelTest)), 0);
+        UiTheme.add(this, pane, suiteCard, 10);
 
         LinearLayout netCard = UiTheme.card(this);
         UiTheme.add(this, netCard, UiTheme.text(this, "NETWORK & CONNECTIVITY INSPECTOR", 12, UiTheme.TEXT_MUTED, true), 6);
@@ -610,39 +609,27 @@ public class MainActivity extends Activity {
         UiTheme.add(this, netCard, toolsNetworkBody, 6);
         toolsLatencyText = UiTheme.text(this, "Tap below to test HTTPS reachability & latency.", 12, UiTheme.TEXT_MUTED, false);
         UiTheme.add(this, netCard, toolsLatencyText, 8);
-        UiTheme.add(this, netCard, UiTheme.primaryButton(this, "Test reachability & latency", this::testToolsLatency), 6);
-        UiTheme.add(this, netCard, UiTheme.secondaryButton(this, "Open Wi-Fi settings",
-                () -> openSetting(Settings.ACTION_WIFI_SETTINGS)), 0);
+        UiTheme.add(this, netCard, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Test Latency", this::testToolsLatency),
+                UiTheme.compactButton(this, "Wi-Fi Settings", () -> openSetting(Settings.ACTION_WIFI_SETTINGS))), 0);
         UiTheme.add(this, pane, netCard, 10);
 
-        LinearLayout hashCard = UiTheme.card(this);
-        UiTheme.add(this, hashCard, UiTheme.text(this, "FILE INTEGRITY HASHER (SHA-256 / MD5)", 12, UiTheme.TEXT_MUTED, true), 6);
-        UiTheme.add(this, hashCard, UiTheme.text(this, "Compute local SHA-256 and MD5 checksums for any APK, ZIP, or document.",
-                13, UiTheme.TEXT_MUTED, false), 8);
-        UiTheme.add(this, hashCard, UiTheme.primaryButton(this, "Pick file to hash", this::pickFileToHash), 0);
-        UiTheme.add(this, pane, hashCard, 10);
-
         LinearLayout largeCard = UiTheme.card(this);
-        UiTheme.add(this, largeCard, UiTheme.text(this, "LARGE FILES FINDER (≥ 10 MiB)", 12, UiTheme.TEXT_MUTED, true), 6);
-        toolsLargeFilesBody = UiTheme.text(this, "Scan MediaStore for the largest files taking up space.",
+        UiTheme.add(this, largeCard, UiTheme.text(this, "STORAGE & HARDWARE DIAGNOSTICS", 12, UiTheme.TEXT_MUTED, true), 6);
+        toolsLargeFilesBody = UiTheme.text(this, "Scan MediaStore for the largest files (≥ 10 MiB) taking up space.",
                 13, UiTheme.TEXT_MUTED, false);
         toolsLargeFilesBody.setLineSpacing(UiTheme.dp(this, 3), 1f);
         UiTheme.add(this, largeCard, toolsLargeFilesBody, 8);
-        UiTheme.add(this, largeCard, UiTheme.primaryButton(this, "Scan largest files", this::scanLargestFiles), 0);
+        UiTheme.add(this, largeCard, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Scan Large Files", this::scanLargestFiles),
+                UiTheme.compactButton(this, "Hardware Sensors", this::showAllSensorsDialog)), 0);
         UiTheme.add(this, pane, largeCard, 10);
-
-        LinearLayout diagCard = UiTheme.card(this);
-        UiTheme.add(this, diagCard, UiTheme.text(this, "DISPLAY & SENSOR DIAGNOSTICS", 12, UiTheme.TEXT_MUTED, true), 8);
-        UiTheme.add(this, diagCard, UiTheme.primaryButton(this, "Screen dead-pixel color test", this::launchDeadPixelTest), 6);
-        UiTheme.add(this, diagCard, UiTheme.secondaryButton(this, "List all hardware sensors", this::showAllSensorsDialog), 0);
-        UiTheme.add(this, pane, diagCard, 10);
 
         LinearLayout sysCard = UiTheme.card(this);
         UiTheme.add(this, sysCard, UiTheme.text(this, "SYSTEM SHORTCUTS", 12, UiTheme.TEXT_MUTED, true), 8);
-        UiTheme.add(this, sysCard, UiTheme.secondaryButton(this, "Developer options",
-                () -> openSetting(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)), 6);
-        UiTheme.add(this, sysCard, UiTheme.secondaryButton(this, "Date & time settings",
-                () -> openSetting(Settings.ACTION_DATE_SETTINGS)), 0);
+        UiTheme.add(this, sysCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Developer options", () -> openSetting(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)),
+                UiTheme.compactButton(this, "Date & time", () -> openSetting(Settings.ACTION_DATE_SETTINGS))), 0);
         UiTheme.add(this, pane, sysCard, 6);
     }
 
@@ -692,23 +679,19 @@ public class MainActivity extends Activity {
         UiTheme.add(this, guardCard, guardCb, 8);
 
         intruderAdminBtn = UiTheme.primaryButton(this, "Activate Device Admin (Watch Unlock)", this::requestIntruderAdmin);
-        UiTheme.add(this, guardCard, intruderAdminBtn, 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Grant Camera, Mic, GPS & SMS permissions",
-                this::requestIntruderPermissions), 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Configure Alert Email & SMTP",
-                this::showEmailAlertDialog), 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Set Predetermined Password (SMS & Lock)",
-                this::showEmergencyPasswordDialog), 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Set Alert Webhook URL (remote send)",
-                this::showWebhookDialog), 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Test Loud Alarm Beep / Stop",
-                this::toggleLoudBeep), 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "Lock Phone Now (Emergency Lockdown)",
-                this::triggerPhoneLockdown), 6);
-        UiTheme.add(this, guardCard, UiTheme.primaryButton(this, "Test Intruder Capture now",
-                this::triggerTestIntruderCapture), 6);
-        UiTheme.add(this, guardCard, UiTheme.secondaryButton(this, "View / Email Intruder Evidence Log",
-                this::showIntruderEvidenceDialog), 0);
+        UiTheme.add(this, guardCard, intruderAdminBtn, 8);
+        UiTheme.add(this, guardCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Grant Permissions", this::requestIntruderPermissions),
+                UiTheme.compactButton(this, "Alert Email & SMTP", this::showEmailAlertDialog)), 8);
+        UiTheme.add(this, guardCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Emergency Password", this::showEmergencyPasswordDialog),
+                UiTheme.compactButton(this, "Alert Webhook URL", this::showWebhookDialog)), 8);
+        UiTheme.add(this, guardCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Loud Alarm Beep", this::toggleLoudBeep),
+                UiTheme.compactButton(this, "Lock Phone Now", this::triggerPhoneLockdown)), 8);
+        UiTheme.add(this, guardCard, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Test Capture", this::triggerTestIntruderCapture),
+                UiTheme.secondaryButton(this, "Evidence Log", this::showIntruderEvidenceDialog)), 0);
         UiTheme.add(this, pane, guardCard, 14);
 
         UiTheme.add(this, pane, UiTheme.text(this, "Security posture audit", 22, UiTheme.TEXT_PRIMARY, true), 10);
@@ -1462,25 +1445,7 @@ public class MainActivity extends Activity {
     }
 
     private void openFileManagerDialog() {
-        if (!Environment.isExternalStorageManager()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("All files access")
-                    .setMessage("Grant 'All files access' to browse and manage /storage/emulated/0 directly inside Forge Sentinel, or continue to browse app storage.")
-                    .setPositiveButton("Grant access", (d, w) -> {
-                        try {
-                            Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                            i.setData(Uri.parse("package:" + getPackageName()));
-                            startActivity(i);
-                        } catch (Exception e) {
-                            openSetting(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
-                        }
-                    })
-                    .setNeutralButton("Browse app files", (d, w) -> showDirectoryBrowser(getFilesDir()))
-                    .setNegativeButton("Cancel", null)
-                    .show();
-            return;
-        }
-        showDirectoryBrowser(Environment.getExternalStorageDirectory());
+        startActivity(new Intent(this, FileManagerActivity.class));
     }
 
     private void showDirectoryBrowser(File startDir) {
@@ -1712,7 +1677,32 @@ public class MainActivity extends Activity {
             if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
             unitRow.addView(ub, lp);
         }
-        UiTheme.add(this, root, unitRow, 0);
+        UiTheme.add(this, root, unitRow, 6);
+
+        LinearLayout extraUnitRow = UiTheme.horizontal(this);
+        String[] extraUnits = {"°C", "°F", "km", "mi", "kg", "lb"};
+        for (int i = 0; i < extraUnits.length; i++) {
+            String u = extraUnits[i];
+            Button eb = UiTheme.compactButton(this, u, () -> {
+                try {
+                    double v = CalculatorEngine.evaluate(exprInput.getText().toString());
+                    if ("°C".equals(u) || "°F".equals(u)) {
+                        convOut.setText(CalculatorEngine.convertTemperature(v, "°C".equals(u) ? "C" : "F"));
+                    } else if ("km".equals(u) || "mi".equals(u)) {
+                        convOut.setText(CalculatorEngine.convertLength(v, u));
+                    } else {
+                        convOut.setText(CalculatorEngine.convertWeight(v, u));
+                    }
+                } catch (Exception e) {
+                    convOut.setText("Enter a valid number first.");
+                }
+            });
+            eb.setTextSize(11);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
+            extraUnitRow.addView(eb, lp);
+        }
+        UiTheme.add(this, root, extraUnitRow, 0);
 
         new AlertDialog.Builder(this)
                 .setTitle("Calculator & Data Converter")

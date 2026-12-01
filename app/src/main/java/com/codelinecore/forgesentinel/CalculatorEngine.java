@@ -52,6 +52,28 @@ final class CalculatorEngine {
         );
     }
 
+    static String convertTemperature(double value, String fromUnit) {
+        double c;
+        switch (fromUnit) {
+            case "F": c = (value - 32.0) * 5.0 / 9.0; break;
+            case "K": c = value - 273.15; break;
+            default: c = value;
+        }
+        return String.format(Locale.US, "%.2f °C  |  %.2f °F  |  %.2f K",
+                c, (c * 9.0 / 5.0) + 32.0, c + 273.15);
+    }
+
+    static String convertLength(double value, String fromUnit) {
+        double km = "mi".equals(fromUnit) ? value * 1.609344 : ("m".equals(fromUnit) ? value / 1000.0 : value);
+        return String.format(Locale.US, "%.2f m  |  %.4f km  |  %.4f mi",
+                km * 1000.0, km, km / 1.609344);
+    }
+
+    static String convertWeight(double value, String fromUnit) {
+        double kg = "lb".equals(fromUnit) ? value * 0.45359237 : value;
+        return String.format(Locale.US, "%.3f kg  |  %.3f lb", kg, kg / 0.45359237);
+    }
+
     private static final class Parser {
         final String str;
         int pos;

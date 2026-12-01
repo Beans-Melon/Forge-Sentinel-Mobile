@@ -13,15 +13,17 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 /**
- * Shared visual tokens and lightweight view builders for Forge Sentinel Mobile.
+ * Shared visual tokens, card containers, and 3-tier button hierarchy for Forge Sentinel Mobile.
  */
 final class UiTheme {
     static final int ORANGE = 0xFFFF6600;
-    static final int BG = 0xFF101114;
-    static final int CARD = 0xFF1E2025;
-    static final int CARD_ALT = 0xFF262930;
+    static final int ORANGE_SOFT = 0x33FF6600;
+    static final int BG = 0xFF0E1014;
+    static final int CARD = 0xFF181B22;
+    static final int CARD_ALT = 0xFF232732;
+    static final int BORDER = 0xFF2D3240;
     static final int TEXT_PRIMARY = Color.WHITE;
-    static final int TEXT_MUTED = 0xFFA9AAB0;
+    static final int TEXT_MUTED = 0xFFA5ABB8;
     static final int GREEN = 0xFF2ECC71;
     static final int AMBER = 0xFFF39C12;
     static final int RED = 0xFFE74C3C;
@@ -69,9 +71,15 @@ final class UiTheme {
         return t;
     }
 
+    static TextView sectionTitle(Context ctx, String s) {
+        TextView t = text(ctx, s, 19, TEXT_PRIMARY, true);
+        t.setPadding(0, dp(ctx, 4), 0, 0);
+        return t;
+    }
+
     static TextView badge(Context ctx, String label, int color) {
         TextView b = text(ctx, label, 11, color, true);
-        int padH = dp(ctx, 8);
+        int padH = dp(ctx, 9);
         int padV = dp(ctx, 3);
         b.setPadding(padH, padV, padH, padV);
         b.setBackground(outlinedRounded(withAlpha(color, 0x22), withAlpha(color, 0x88), 8, ctx));
@@ -97,6 +105,16 @@ final class UiTheme {
         parent.addView(child, p);
     }
 
+    static LinearLayout row2(Context ctx, View left, View right) {
+        LinearLayout row = horizontal(ctx);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        row.addView(left, lp1);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.leftMargin = dp(ctx, 8);
+        row.addView(right, lp2);
+        return row;
+    }
+
     static ProgressBar meter(Context ctx) {
         ProgressBar p = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
         p.setMax(100);
@@ -107,27 +125,47 @@ final class UiTheme {
 
     static LinearLayout card(Context ctx) {
         LinearLayout c = vertical(ctx);
-        c.setPadding(dp(ctx, 16), dp(ctx, 13), dp(ctx, 16), dp(ctx, 13));
-        c.setBackground(rounded(CARD, 14, ctx));
+        c.setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14));
+        c.setBackground(outlinedRounded(CARD, BORDER, 16, ctx));
         return c;
     }
 
+    /** Tier 1: High-emphasis primary CTA button. */
     static Button primaryButton(Context ctx, String title, Runnable action) {
-        return styledButton(ctx, title, ORANGE, Color.WHITE, action);
+        Button b = styledButton(ctx, title, ORANGE, Color.WHITE, 15, true, action);
+        b.setBackground(rounded(ORANGE, 12, ctx));
+        return b;
     }
 
+    /** Tier 2: Outlined secondary action button. */
     static Button secondaryButton(Context ctx, String title, Runnable action) {
-        return styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, action);
+        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 14, false, action);
+        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 12, ctx));
+        return b;
     }
 
-    private static Button styledButton(Context ctx, String title, int bg, int fg, Runnable action) {
+    /** Tier 3: Compact pill button for 2-up grids and toolbars. */
+    static Button compactButton(Context ctx, String title, Runnable action) {
+        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 13, false, action);
+        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 10, ctx));
+        b.setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9));
+        return b;
+    }
+
+    private static Button styledButton(Context ctx, String title, int bg, int fg, int sp, boolean bold, Runnable action) {
         Button b = new Button(ctx);
         b.setAllCaps(false);
         b.setText(title);
         b.setTextColor(fg);
-        b.setTextSize(15);
-        b.setBackgroundTintList(ColorStateList.valueOf(bg));
-        b.setOnClickListener(v -> action.run());
+        b.setTextSize(sp);
+        if (bold) {
+            b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        }
+        b.setStateListAnimator(null);
+        b.setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 14), dp(ctx, 11));
+        if (action != null) {
+            b.setOnClickListener(v -> action.run());
+        }
         return b;
     }
 }
