@@ -121,7 +121,7 @@ final class UpdateManager {
         listConn.disconnect();
 
         if (listCode == 404) {
-            throw new IllegalStateException("Repo " + repo + " not found or is private. Add a GitHub token in Update source settings.");
+            throw new IllegalStateException("No published release found for " + repo + ".");
         }
         if (listCode < 200 || listCode >= 300) {
             throw new IllegalStateException("GitHub API returned HTTP " + listCode);

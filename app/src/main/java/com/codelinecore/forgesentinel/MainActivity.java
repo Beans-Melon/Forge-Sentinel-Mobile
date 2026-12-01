@@ -1505,17 +1505,11 @@ public class MainActivity extends Activity {
         repoInput.setText(UpdateManager.getRepo(this));
         box.addView(repoInput);
 
-        EditText tokenInput = new EditText(this);
-        tokenInput.setHint("Optional GitHub token (for private repos)");
-        tokenInput.setText(UpdateManager.getToken(this));
-        tokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(tokenInput);
-
         new AlertDialog.Builder(this)
                 .setTitle("GitHub update source")
                 .setView(box)
                 .setPositiveButton("Save & check", (d, w) -> {
-                    UpdateManager.setConfig(this, repoInput.getText().toString(), tokenInput.getText().toString());
+                    UpdateManager.setConfig(this, repoInput.getText().toString(), "");
                     availableRelease = null;
                     checkForUpdates(false);
                 })
