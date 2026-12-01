@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF_PERMISSION = 4210;
     private static final int REQ_DEVICE_ADMIN = 4211;
     private static final int REQ_INTRUDER_PERMISSIONS = 4212;
+    private static final int REQ_STARTUP_PERMISSIONS = 4213;
 
     private enum Tab {
         OVERVIEW, OPTIMIZE, BACKUP, TOOLS, SECURITY, HARDWARE
@@ -267,6 +268,8 @@ public class MainActivity extends Activity {
         } else if (IntruderConfig.isBiometricLockEnabled(this)) {
             rootContentView.setVisibility(View.INVISIBLE);
             promptBiometricUnlock(false);
+        } else {
+            runStartupSetupIfNeeded();
         }
         if (BackupConfig.isAutoTransferEnabled(this)
                 && BackupConfig.getDestinationType(this) != BackupConfig.DestinationType.NONE) {
@@ -727,7 +730,7 @@ public class MainActivity extends Activity {
         intruderAdminBtn = UiTheme.primaryButton(this, "Activate Device Admin (Watch Unlock)", this::requestIntruderAdmin);
         UiTheme.add(this, guardCard, intruderAdminBtn, 8);
         UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Grant Permissions", this::requestIntruderPermissions),
+                UiTheme.compactButton(this, "Startup Setup Wizard", this::showStartupSetupWizard),
                 UiTheme.compactButton(this, "Alert Email & SMTP", this::showEmailAlertDialog)), 8);
         UiTheme.add(this, guardCard, UiTheme.row2(this,
                 UiTheme.compactButton(this, "Emergency Password", this::showEmergencyPasswordDialog),
@@ -1130,9 +1133,11 @@ public class MainActivity extends Activity {
             startBackupTransfer(false);
         } else if (requestCode == REQ_NOTIF_PERMISSION) {
             startSentinelService();
-        } else if (requestCode == REQ_INTRUDER_PERMISSIONS) {
+        } else if (requestCode == REQ_INTRUDER_PERMISSIONS || requestCode == REQ_STARTUP_PERMISSIONS) {
             refreshIntruderUi();
-            Toast.makeText(this, "Intruder guard permissions updated", Toast.LENGTH_SHORT).show();
+            if (requestCode == REQ_STARTUP_PERMISSIONS && !IntruderConfig.isSetupCompleted(this)) {
+                showStartupSetupWizard();
+            }
         }
     }
 
@@ -2615,12 +2620,136 @@ public class MainActivity extends Activity {
         }
         int events = IntruderConfig.listEvidenceFolders(this).size();
         String email = IntruderConfig.getAlertEmail(this);
+        String phone = IntruderConfig.getRecoveryPhone(this);
         String smsPass = IntruderConfig.getEmergencyPassword(this);
         intruderStatusText.setText("Threshold: " + IntruderConfig.getThreshold(this) + " wrong PINs · Camera: "
                 + (cam ? "Ready" : "Missing") + " · GPS: " + (loc ? "Ready" : "Missing")
                 + "\nAlert email: " + (email.isEmpty() ? "Not set" : email)
+                + (phone.isEmpty() ? "" : " · Phone: " + phone)
                 + " · SMS Secret: " + (smsPass.isEmpty() ? "Not set" : "Configured")
                 + " · Events logged: " + events);
+    }
+
+    private void runStartupSetupIfNeeded() {
+        List<String> needed = collectAllRuntimePermissions();
+        if (!needed.isEmpty()) {
+            requestPermissions(needed.toArray(new String[0]), REQ_STARTUP_PERMISSIONS);
+            return;
+        }
+        if (!IntruderConfig.isSetupCompleted(this)) {
+            showStartupSetupWizard();
+        }
+    }
+
+    private List<String> collectAllRuntimePermissions() {
+        List<String> list = new ArrayList<>();
+        List<String> candidates = new ArrayList<>(Arrays.asList(
+                Manifest.permission.CAMERA,
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.RECEIVE_SMS,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.READ_CONTACTS
+        ));
+        if (Build.VERSION.SDK_INT >= 33) {
+            candidates.add(Manifest.permission.POST_NOTIFICATIONS);
+            candidates.add(Manifest.permission.READ_MEDIA_IMAGES);
+            candidates.add(Manifest.permission.READ_MEDIA_VIDEO);
+            candidates.add(Manifest.permission.READ_MEDIA_AUDIO);
+        } else {
+            candidates.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+        for (String p : candidates) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                list.add(p);
+            }
+        }
+        return list;
+    }
+
+    private void showStartupSetupWizard() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 16);
+        box.setPadding(p, p, p, p);
+        box.setBackgroundColor(UiTheme.BG);
+
+        UiTheme.add(this, box, UiTheme.text(this,
+                "Complete your Forge Sentinel Mobile security & recovery profile:",
+                13, UiTheme.TEXT_MUTED, false), 10);
+
+        EditText emailInput = new EditText(this);
+        emailInput.setHint("Alert Email Address (for intruder & GPS alerts)");
+        emailInput.setText(IntruderConfig.getAlertEmail(this));
+        emailInput.setTextColor(UiTheme.TEXT_PRIMARY);
+        emailInput.setHintTextColor(UiTheme.TEXT_MUTED);
+        emailInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        UiTheme.add(this, box, emailInput, 8);
+
+        EditText phoneInput = new EditText(this);
+        phoneInput.setHint("Recovery / Alert Mobile Number (optional)");
+        phoneInput.setText(IntruderConfig.getRecoveryPhone(this));
+        phoneInput.setTextColor(UiTheme.TEXT_PRIMARY);
+        phoneInput.setHintTextColor(UiTheme.TEXT_MUTED);
+        phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
+        UiTheme.add(this, box, phoneInput, 8);
+
+        EditText passInput = new EditText(this);
+        passInput.setHint("Predetermined Secret Password (SMS BEEP / LOCK)");
+        passInput.setText(IntruderConfig.getEmergencyPassword(this));
+        passInput.setTextColor(UiTheme.TEXT_PRIMARY);
+        passInput.setHintTextColor(UiTheme.TEXT_MUTED);
+        UiTheme.add(this, box, passInput, 10);
+
+        CheckBox bioCb = new CheckBox(this);
+        bioCb.setText("Enable Biometric App Lock (Fingerprint / Face)");
+        bioCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        bioCb.setChecked(IntruderConfig.isBiometricLockEnabled(this));
+        bioCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        UiTheme.add(this, box, bioCb, 4);
+
+        CheckBox guardCb = new CheckBox(this);
+        guardCb.setText("Arm 3-Wrong-PIN Intruder Capture & SIM-Swap Watch");
+        guardCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        guardCb.setChecked(true);
+        guardCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        UiTheme.add(this, box, guardCb, 4);
+
+        CheckBox adminCb = new CheckBox(this);
+        adminCb.setText("Activate Device Admin now (required for 3-Wrong-PIN watch)");
+        adminCb.setTextColor(UiTheme.ORANGE);
+        adminCb.setChecked(!IntruderConfig.isDeviceAdminActive(this));
+        adminCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        UiTheme.add(this, box, adminCb, 0);
+
+        sv.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Forge Sentinel — Startup Setup")
+                .setCancelable(false)
+                .setView(sv)
+                .setPositiveButton("Save & Activate", (d, w) -> {
+                    IntruderConfig.setEmailConfig(
+                            this,
+                            emailInput.getText().toString(),
+                            IntruderConfig.getSmtpHost(this),
+                            IntruderConfig.getSmtpPort(this),
+                            IntruderConfig.getSmtpUser(this),
+                            IntruderConfig.getSmtpPassword(this)
+                    );
+                    IntruderConfig.setRecoveryPhone(this, phoneInput.getText().toString());
+                    IntruderConfig.setEmergencyPassword(this, passInput.getText().toString());
+                    IntruderConfig.setBiometricLockEnabled(this, bioCb.isChecked());
+                    IntruderConfig.setGuardEnabled(this, guardCb.isChecked());
+                    IntruderConfig.setSimWatchEnabled(this, guardCb.isChecked());
+                    IntruderConfig.setSetupCompleted(this, true);
+                    refreshIntruderUi();
+                    Toast.makeText(this, "Startup setup saved", Toast.LENGTH_SHORT).show();
+                    if (adminCb.isChecked() && !IntruderConfig.isDeviceAdminActive(this)) {
+                        requestIntruderAdmin();
+                    }
+                })
+                .setNegativeButton("Skip for now", (d, w) -> IntruderConfig.setSetupCompleted(this, true))
+                .show();
     }
 
     private void scanDuplicatesDialog() {

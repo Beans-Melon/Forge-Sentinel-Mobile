@@ -112,6 +112,22 @@ final class IntruderConfig {
         prefs(ctx).edit().putString("emergency_password", pass != null ? pass.trim() : "").apply();
     }
 
+    static String getRecoveryPhone(Context ctx) {
+        return prefs(ctx).getString("recovery_phone", "");
+    }
+
+    static void setRecoveryPhone(Context ctx, String phone) {
+        prefs(ctx).edit().putString("recovery_phone", phone != null ? phone.trim() : "").apply();
+    }
+
+    static boolean isSetupCompleted(Context ctx) {
+        return prefs(ctx).getBoolean("setup_completed", false);
+    }
+
+    static void setSetupCompleted(Context ctx, boolean done) {
+        prefs(ctx).edit().putBoolean("setup_completed", done).apply();
+    }
+
     static boolean isLockdownActive(Context ctx) {
         return prefs(ctx).getBoolean("lockdown_active", false);
     }
