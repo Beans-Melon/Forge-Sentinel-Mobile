@@ -652,7 +652,11 @@ public class MainActivity extends Activity {
                 UiTheme.compactButton(this, "Open Text → PDF", this::pickTextFileForEditor)), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
                 UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash),
-                UiTheme.compactButton(this, "Dead-Pixel Test", this::launchDeadPixelTest)), 0);
+                UiTheme.compactButton(this, "Dead-Pixel Test", this::launchDeadPixelTest)), 8);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Password Generator", this::openPasswordGeneratorDialog),
+                UiTheme.compactButton(this, "APK Backup / Export", this::openApkExtractorDialog)), 8);
+        UiTheme.add(this, suiteCard, UiTheme.compactButton(this, "Voice Memo Recorder (.m4a)", this::openVoiceRecorderDialog), 0);
         UiTheme.add(this, pane, suiteCard, 10);
 
         LinearLayout netCard = UiTheme.card(this);
@@ -660,11 +664,12 @@ public class MainActivity extends Activity {
         toolsNetworkBody = UiTheme.text(this, "Checking active network…", 13, UiTheme.TEXT_PRIMARY, false);
         toolsNetworkBody.setLineSpacing(UiTheme.dp(this, 3), 1f);
         UiTheme.add(this, netCard, toolsNetworkBody, 6);
-        toolsLatencyText = UiTheme.text(this, "Tap below to test HTTPS reachability & latency.", 12, UiTheme.TEXT_MUTED, false);
+        toolsLatencyText = UiTheme.text(this, "Tap below to test HTTPS reachability & ISP speed.", 12, UiTheme.TEXT_MUTED, false);
         UiTheme.add(this, netCard, toolsLatencyText, 8);
         UiTheme.add(this, netCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "Test Latency", this::testToolsLatency),
-                UiTheme.compactButton(this, "Wi-Fi Settings", () -> openSetting(Settings.ACTION_WIFI_SETTINGS))), 0);
+                UiTheme.primaryButton(this, "Speed & Ping Test", this::runSpeedTest),
+                UiTheme.compactButton(this, "Quick Latency", this::testToolsLatency)), 8);
+        UiTheme.add(this, netCard, UiTheme.compactButton(this, "Wi-Fi Settings", () -> openSetting(Settings.ACTION_WIFI_SETTINGS)), 0);
         UiTheme.add(this, pane, netCard, 10);
 
         LinearLayout largeCard = UiTheme.card(this);
@@ -1979,6 +1984,222 @@ public class MainActivity extends Activity {
                         });
                     }
                 }));
+    }
+
+    private void runSpeedTest() {
+        if (toolsLatencyText != null) {
+            toolsLatencyText.setText("Running 3x ping + 2 MB speed probe…");
+        }
+        refreshToolsNetwork();
+        updateExecutor.execute(() -> {
+            String res = MobileTools.runSpeedAndPingTest();
+            handler.post(() -> {
+                if (toolsLatencyText != null) {
+                    toolsLatencyText.setText(res);
+                }
+            });
+        });
+    }
+
+    private void openPasswordGeneratorDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 14);
+        box.setPadding(p, p, p, p);
+        box.setBackgroundColor(UiTheme.BG);
+
+        final int[] len = {16};
+        TextView out = UiTheme.text(this, "", 16, UiTheme.ORANGE, true);
+        out.setTypeface(Typeface.MONOSPACE);
+        UiTheme.add(this, box, out, 8);
+
+        CheckBox up = new CheckBox(this);
+        up.setText("Uppercase (A-Z)");
+        up.setTextColor(UiTheme.TEXT_PRIMARY);
+        up.setChecked(true);
+        up.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+
+        CheckBox lo = new CheckBox(this);
+        lo.setText("Lowercase (a-z)");
+        lo.setTextColor(UiTheme.TEXT_PRIMARY);
+        lo.setChecked(true);
+        lo.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+
+        CheckBox dg = new CheckBox(this);
+        dg.setText("Digits (2-9)");
+        dg.setTextColor(UiTheme.TEXT_PRIMARY);
+        dg.setChecked(true);
+        dg.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+
+        CheckBox sy = new CheckBox(this);
+        sy.setText("Symbols (!@#$%^&*)");
+        sy.setTextColor(UiTheme.TEXT_PRIMARY);
+        sy.setChecked(true);
+        sy.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+
+        UiTheme.add(this, box, up, 2);
+        UiTheme.add(this, box, lo, 2);
+        UiTheme.add(this, box, dg, 2);
+        UiTheme.add(this, box, sy, 8);
+
+        Runnable regen = () -> out.setText(MobileTools.generatePassword(
+                len[0], up.isChecked(), lo.isChecked(), dg.isChecked(), sy.isChecked()));
+
+        LinearLayout lenRow = UiTheme.horizontal(this);
+        int[] lengths = {12, 16, 24, 32};
+        for (int i = 0; i < lengths.length; i++) {
+            int lVal = lengths[i];
+            Button lb = UiTheme.compactButton(this, lVal + " ch", () -> {
+                len[0] = lVal;
+                regen.run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
+            lenRow.addView(lb, lp);
+        }
+        UiTheme.add(this, box, lenRow, 8);
+        UiTheme.add(this, box, UiTheme.primaryButton(this, "Generate new", regen), 0);
+        regen.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle("Secure Password Generator")
+                .setView(box)
+                .setPositiveButton("Copy", (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("Password", out.getText().toString()));
+                        Toast.makeText(this, "Password copied to clipboard", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void openApkExtractorDialog() {
+        AppInspector.ScanResult scan = latestAppScan != null ? latestAppScan : AppInspector.scan(this);
+        List<AppInspector.AppEntry> apps = scan.userApps;
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "No user-installed apps found to export.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            labels[i] = apps.get(i).label + "\n" + apps.get(i).packageName;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Export App APK (" + apps.size() + ")")
+                .setItems(labels, (d, which) -> {
+                    AppInspector.AppEntry chosen = apps.get(which);
+                    Toast.makeText(this, "Exporting " + chosen.label + "…", Toast.LENGTH_SHORT).show();
+                    backupExecutor.execute(() -> {
+                        try {
+                            File out = MobileTools.exportAppApk(this, chosen.packageName);
+                            handler.post(() -> Toast.makeText(this,
+                                    "Saved " + out.getName() + " (" + MobileTools.formatSize(out.length()) + ")",
+                                    Toast.LENGTH_LONG).show());
+                        } catch (Exception e) {
+                            handler.post(() -> Toast.makeText(this, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
+                })
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void openVoiceRecorderDialog() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_INTRUDER_PERMISSIONS);
+            Toast.makeText(this, "Grant Microphone permission, then tap Voice Memo Recorder again.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        LinearLayout box = UiTheme.vertical(this);
+        int p = UiTheme.dp(this, 16);
+        box.setPadding(p, p, p, p);
+        box.setBackgroundColor(UiTheme.BG);
+
+        TextView timerText = UiTheme.text(this, "00:00  ·  Ready", 20, UiTheme.ORANGE, true);
+        UiTheme.add(this, box, timerText, 10);
+
+        final android.media.MediaRecorder[] rec = {null};
+        final File[] outFile = {null};
+        final boolean[] recording = {false};
+        final long[] startMs = {0L};
+
+        Button toggleBtn = UiTheme.primaryButton(this, "Start Recording", null);
+        UiTheme.add(this, box, toggleBtn, 0);
+
+        final Runnable[] tickRef = new Runnable[1];
+        tickRef[0] = () -> {
+            if (recording[0]) {
+                long sec = (System.currentTimeMillis() - startMs[0]) / 1000L;
+                timerText.setText(String.format(Locale.US, "%02d:%02d  ·  Recording…", sec / 60, sec % 60));
+                handler.postDelayed(tickRef[0], 500);
+            }
+        };
+
+        toggleBtn.setOnClickListener(v -> {
+            if (!recording[0]) {
+                try {
+                    File dir = Environment.isExternalStorageManager()
+                            ? new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ForgeSentinel/VoiceMemos")
+                            : new File(getFilesDir(), "voice_memos");
+                    dir.mkdirs();
+                    String name = "Memo_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".m4a";
+                    outFile[0] = new File(dir, name);
+
+                    android.media.MediaRecorder mr = new android.media.MediaRecorder();
+                    mr.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+                    mr.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+                    mr.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+                    mr.setAudioEncodingBitRate(128000);
+                    mr.setAudioSamplingRate(44100);
+                    mr.setOutputFile(outFile[0].getAbsolutePath());
+                    mr.prepare();
+                    mr.start();
+
+                    rec[0] = mr;
+                    recording[0] = true;
+                    startMs[0] = System.currentTimeMillis();
+                    toggleBtn.setText("Stop & Save");
+                    handler.post(tickRef[0]);
+                } catch (Exception e) {
+                    Toast.makeText(this, "Recorder failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                recording[0] = false;
+                handler.removeCallbacks(tickRef[0]);
+                try {
+                    if (rec[0] != null) {
+                        rec[0].stop();
+                        rec[0].release();
+                        rec[0] = null;
+                    }
+                    timerText.setText("Saved: " + (outFile[0] != null ? outFile[0].getName() : "memo.m4a"));
+                    toggleBtn.setText("Start New Recording");
+                } catch (Exception e) {
+                    Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("Voice Memo Recorder")
+                .setView(box)
+                .setPositiveButton("Close", null)
+                .create();
+        d.setOnDismissListener(dialog -> {
+            recording[0] = false;
+            handler.removeCallbacks(tickRef[0]);
+            if (rec[0] != null) {
+                try {
+                    rec[0].stop();
+                } catch (Exception ignored) {}
+                try {
+                    rec[0].release();
+                } catch (Exception ignored) {}
+            }
+        });
+        d.show();
     }
 
     private void refreshToolsNetwork() {

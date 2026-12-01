@@ -2,6 +2,8 @@ package com.codelinecore.forgesentinel;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -9,14 +11,19 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -122,6 +129,94 @@ final class MobileTools {
         } catch (Exception e) {
             return "Reachability check failed: " + (e.getMessage() != null ? e.getMessage() : "No connection");
         }
+    }
+
+    static String runSpeedAndPingTest() {
+        try {
+            long minPing = Long.MAX_VALUE;
+            long pingSum = 0L;
+            int pingOk = 0;
+            for (int i = 0; i < 3; i++) {
+                long t0 = System.currentTimeMillis();
+                HttpURLConnection c = (HttpURLConnection) new URL("https://speed.cloudflare.com/__down?bytes=0").openConnection();
+                c.setRequestMethod("GET");
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                c.getResponseCode();
+                c.disconnect();
+                long dt = System.currentTimeMillis() - t0;
+                if (dt < minPing) minPing = dt;
+                pingSum += dt;
+                pingOk++;
+            }
+
+            long dlStart = System.currentTimeMillis();
+            HttpURLConnection dl = (HttpURLConnection) new URL("https://speed.cloudflare.com/__down?bytes=2000000").openConnection();
+            dl.setConnectTimeout(8000);
+            dl.setReadTimeout(15000);
+            long totalBytes = 0L;
+            byte[] buf = new byte[16384];
+            try (InputStream in = dl.getInputStream()) {
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    totalBytes += r;
+                }
+            } finally {
+                dl.disconnect();
+            }
+            double sec = Math.max(0.05, (System.currentTimeMillis() - dlStart) / 1000.0);
+            double mbps = (totalBytes * 8.0) / (sec * 1_000_000.0);
+            long avgPing = pingOk > 0 ? (pingSum / pingOk) : 0L;
+            return String.format(Locale.US,
+                    "Ping: %d ms (min %d ms)\nDownload: %.2f Mbps (%s in %.2fs)",
+                    avgPing, minPing == Long.MAX_VALUE ? 0 : minPing, mbps, formatSize(totalBytes), sec);
+        } catch (Exception e) {
+            return "Speed test failed: " + (e.getMessage() != null ? e.getMessage() : "Network error");
+        }
+    }
+
+    static String generatePassword(int length, boolean upper, boolean lower, boolean digits, boolean symbols) {
+        StringBuilder pool = new StringBuilder();
+        if (upper) pool.append("ABCDEFGHJKLMNPQRSTUVWXYZ");
+        if (lower) pool.append("abcdefghijkmnopqrstuvwxyz");
+        if (digits) pool.append("23456789");
+        if (symbols) pool.append("!@#$%^&*-_+=?");
+        if (pool.length() == 0) pool.append("abcdefghijkmnopqrstuvwxyz23456789");
+
+        SecureRandom rnd = new SecureRandom();
+        StringBuilder out = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            out.append(pool.charAt(rnd.nextInt(pool.length())));
+        }
+        return out.toString();
+    }
+
+    static File exportAppApk(Context ctx, String packageName) throws Exception {
+        PackageManager pm = ctx.getPackageManager();
+        ApplicationInfo ai = pm.getApplicationInfo(packageName, 0);
+        File src = new File(ai.sourceDir);
+        if (!src.exists()) throw new IllegalStateException("Source APK not readable.");
+
+        CharSequence rawLabel = pm.getApplicationLabel(ai);
+        String safeName = (rawLabel != null ? rawLabel.toString() : packageName)
+                .replaceAll("[^a-zA-Z0-9._-]", "_");
+
+        File outDir = Environment.isExternalStorageManager()
+                ? new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ForgeSentinel/APK_Backups")
+                : new File(ctx.getFilesDir(), "apk_backups");
+        outDir.mkdirs();
+
+        File dest = new File(outDir, safeName + ".apk");
+        byte[] buf = new byte[32768];
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dest)) {
+            int r;
+            while ((r = in.read(buf)) != -1) {
+                out.write(buf, 0, r);
+            }
+            out.flush();
+        }
+        return dest;
     }
 
     static List<LargeFile> findLargestFiles(Context ctx, int limit) {
