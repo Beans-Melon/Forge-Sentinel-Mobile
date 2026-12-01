@@ -1,6 +1,8 @@
 package com.codelinecore.forgesentinel;
 
 import android.Manifest;
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.admin.DevicePolicyManager;
@@ -144,6 +146,7 @@ public class MainActivity extends Activity {
     private TextView updateStatusText;
     private SegmentProgressView updateSegmentBar;
     private Button updateActionBtn;
+    private ValueAnimator updateShineAnimator;
     private TextView bgServiceBadge;
     private TextView bgServiceStatusText;
     private Button bgServiceToggleBtn;
@@ -1354,6 +1357,39 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void startUpdateButtonShine() {
+        if (updateActionBtn == null) return;
+        stopUpdateButtonShine();
+        ArgbEvaluator eval = new ArgbEvaluator();
+        updateShineAnimator = ValueAnimator.ofFloat(0f, 1f, 0f);
+        updateShineAnimator.setDuration(1100);
+        updateShineAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        updateShineAnimator.addUpdateListener(anim -> {
+            float f = (float) anim.getAnimatedValue();
+            int fill = (int) eval.evaluate(f, UiTheme.ORANGE, 0xFFFFAE33);
+            int stroke = (int) eval.evaluate(f, 0xFFFF9E44, 0xFFFFFFFF);
+            android.graphics.drawable.GradientDrawable gd = UiTheme.rounded(fill, 12, MainActivity.this);
+            gd.setStroke(UiTheme.dp(MainActivity.this, 2), stroke);
+            updateActionBtn.setBackground(gd);
+            float scale = 1.0f + (0.025f * f);
+            updateActionBtn.setScaleX(scale);
+            updateActionBtn.setScaleY(scale);
+        });
+        updateShineAnimator.start();
+    }
+
+    private void stopUpdateButtonShine() {
+        if (updateShineAnimator != null) {
+            updateShineAnimator.cancel();
+            updateShineAnimator = null;
+        }
+        if (updateActionBtn != null) {
+            updateActionBtn.setScaleX(1.0f);
+            updateActionBtn.setScaleY(1.0f);
+            updateActionBtn.setBackground(UiTheme.rounded(UiTheme.ORANGE, 12, this));
+        }
+    }
+
     private void onUpdateButtonClick() {
         if (updateBusy) return;
         if (availableRelease != null && availableRelease.updateAvailable) {
@@ -1382,8 +1418,10 @@ public class MainActivity extends Activity {
                     if (info.updateAvailable) {
                         UiTheme.updateBadge(this, updateBadge, "UPDATE READY", UiTheme.ORANGE);
                         updateStatusText.setText("New release " + info.tagName + " available (" + info.apkName + ").");
-                        updateActionBtn.setText("Update to " + info.tagName + " (one-press)");
+                        updateActionBtn.setText("✨ Update to " + info.tagName + " (one-press)");
+                        startUpdateButtonShine();
                     } else {
+                        stopUpdateButtonShine();
                         UiTheme.updateBadge(this, updateBadge, "UP TO DATE", UiTheme.GREEN);
                         updateStatusText.setText("You are on the latest release (" + appVersion + ").");
                         updateActionBtn.setText("Check for updates");
@@ -1403,6 +1441,7 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAndInstallUpdate(UpdateManager.ReleaseInfo release) {
+        stopUpdateButtonShine();
         updateBusy = true;
         UiTheme.updateBadge(this, updateBadge, "DOWNLOADING", UiTheme.ORANGE);
         updateSegmentBar.reset();
