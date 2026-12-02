@@ -216,7 +216,7 @@ public class LanSyncService extends Service {
                 writeResponse(out, 200, "text/plain", ("Saved to " + dest.getAbsolutePath()).getBytes(StandardCharsets.UTF_8));
             } else {
                 DiagnosticSnapshot snap = DiagnosticsReader.collect(this);
-                String html = "<!doctype html><html><body style='background:#0e1014;color:#fff;font-family:sans-serif;padding:24px'>"
+                String html = "<!doctype html><html><body style='background:#000000;color:#fff;font-family:sans-serif;padding:24px'>"
                         + "<h2 style='color:#ff6600'>Forge Sentinel Mobile — Windows Companion</h2>"
                         + "<p><b>Device:</b> " + snap.manufacturer + " " + snap.model + " (Android " + snap.androidVersion + ")</p>"
                         + "<p><b>RAM:</b> " + snap.memPercent + "% &nbsp;|&nbsp; <b>Storage:</b> " + snap.storagePercent + "% &nbsp;|&nbsp; <b>Battery:</b> " + snap.batteryPercent + "%</p>"

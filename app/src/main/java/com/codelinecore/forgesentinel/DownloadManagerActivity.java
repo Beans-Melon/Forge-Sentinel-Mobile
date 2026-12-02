@@ -18,10 +18,12 @@ import android.webkit.URLUtil;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -40,7 +42,9 @@ public class DownloadManagerActivity extends Activity {
     static final String EXTRA_MIME = "dl_mime";
     static final String EXTRA_COOKIE = "dl_cookie";
     static final String EXTRA_REFERER = "dl_referer";
+    static final String EXTRA_TORRENT_URI = "dl_torrent_uri";
     private static final int REQ_SAVE_FILE = 5201;
+    private static final int REQ_PICK_TORRENT = 5202;
 
     private enum Filter {
         ALL, MEDIA, TORRENTS, FILES
@@ -66,7 +70,16 @@ public class DownloadManagerActivity extends Activity {
     private Button filterMediaBtn;
     private Button filterTorrentBtn;
     private Button filterFilesBtn;
+    private LinearLayout nativeTorrentsContainer;
     private LinearLayout historyContainer;
+
+    private final Runnable torrentRefreshTicker = new Runnable() {
+        @Override
+        public void run() {
+            renderNativeTorrents();
+            handler.postDelayed(this, 1000);
+        }
+    };
 
     private boolean running;
     private String activeUrl = "";
@@ -152,9 +165,14 @@ public class DownloadManagerActivity extends Activity {
         startBtn = UiTheme.primaryButton(this, "Start Download", this::onStartClick);
         cancelBtn = UiTheme.secondaryButton(this, "Cancel", () -> cancelFlag.set(true));
         cancelBtn.setVisibility(View.GONE);
-        UiTheme.add(this, dlCard, startBtn, 6);
+        UiTheme.add(this, dlCard, UiTheme.row2(this,
+                startBtn,
+                UiTheme.secondaryButton(this, "Open .torrent File", this::pickLocalTorrentFile)), 6);
         UiTheme.add(this, dlCard, cancelBtn, 0);
         UiTheme.add(this, body, dlCard, 12);
+
+        nativeTorrentsContainer = UiTheme.vertical(this);
+        UiTheme.add(this, body, nativeTorrentsContainer, 10);
 
         // History Filter Bar
         LinearLayout filterBar = UiTheme.horizontal(this);
@@ -190,6 +208,20 @@ public class DownloadManagerActivity extends Activity {
         applyIncomingExtras();
         selectFormat(selectedFormat);
         setFilter(Filter.ALL);
+        renderNativeTorrents();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.removeCallbacks(torrentRefreshTicker);
+        handler.post(torrentRefreshTicker);
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(torrentRefreshTicker);
+        super.onPause();
     }
 
     private void applyIncomingExtras() {
@@ -200,6 +232,10 @@ public class DownloadManagerActivity extends Activity {
         String mime = i.getStringExtra(EXTRA_MIME);
         activeCookie = i.getStringExtra(EXTRA_COOKIE) != null ? i.getStringExtra(EXTRA_COOKIE) : "";
         activeReferer = i.getStringExtra(EXTRA_REFERER) != null ? i.getStringExtra(EXTRA_REFERER) : "";
+        String torUri = i.getStringExtra(EXTRA_TORRENT_URI);
+        if (torUri != null && !torUri.trim().isEmpty()) {
+            startNativeTorrent(Uri.parse(torUri.trim()));
+        }
         if (url != null && !url.trim().isEmpty()) {
             urlInput.setText(url.trim());
             String lower = url.toLowerCase(Locale.US);
@@ -268,11 +304,20 @@ public class DownloadManagerActivity extends Activity {
         }
         String lower = url.toLowerCase(Locale.US);
         if (lower.startsWith("magnet:")) {
-            DownloadHistory.add(this, "Magnet Link", url, "Magnet handoff", true);
+            DownloadHistory.add(this, "Magnet Torrent", url, "Started native BitTorrent download", true);
             renderHistory();
-            if (!TorrentHelper.openMagnetInClient(this, url)) {
-                showNoTorrentClientDialog(url);
-            }
+            executor.execute(() -> {
+                try {
+                    NativeTorrentEngine.getInstance().startMagnet(this, url);
+                    handler.post(() -> {
+                        statusText.setText("Native torrent started (fetching magnet metadata & peers)…");
+                        renderNativeTorrents();
+                        Toast.makeText(this, "Downloading torrent natively in FS", Toast.LENGTH_SHORT).show();
+                    });
+                } catch (Exception e) {
+                    handler.post(() -> Toast.makeText(this, "Magnet error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
             return;
         }
         if (lower.contains("youtube.com/") || lower.contains("youtu.be/")) {
@@ -309,11 +354,25 @@ public class DownloadManagerActivity extends Activity {
         }
     }
 
+    private void pickLocalTorrentFile() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        try {
+            startActivityForResult(pick, REQ_PICK_TORRENT);
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot open file picker", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SAVE_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (requestCode == REQ_SAVE_FILE) {
             run32SegmentDownload(activeUrl, activeName, data.getData());
+        } else if (requestCode == REQ_PICK_TORRENT) {
+            startNativeTorrent(data.getData());
         }
     }
 
@@ -356,48 +415,100 @@ public class DownloadManagerActivity extends Activity {
     }
 
     private void handleDownloadedTorrent(Uri torrentUri) {
-        try {
-            TorrentHelper.TorrentInfo info = TorrentHelper.parseTorrent(this, torrentUri);
-            String msg = "Name: " + info.name
-                    + "\nSize: " + MobileTools.formatSize(info.totalBytes)
-                    + "\nFiles: " + info.fileCount
-                    + "\nInfo-Hash: " + info.infoHashHex;
-            new AlertDialog.Builder(this)
-                    .setTitle("Torrent Ready")
-                    .setMessage(msg)
-                    .setPositiveButton("Open in Torrent App", (d, w) -> {
-                        boolean opened = false;
-                        try {
-                            Intent openTor = new Intent(Intent.ACTION_VIEW);
-                            openTor.setDataAndType(torrentUri, "application/x-bittorrent");
-                            openTor.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(openTor);
-                            opened = true;
-                        } catch (Exception ignored) {}
-                        if (!opened && !TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
-                            showNoTorrentClientDialog(info.magnetUri);
-                        }
-                    })
-                    .setNeutralButton("Copy Magnet", (d, w) -> copyText("Magnet Link", info.magnetUri))
-                    .setNegativeButton("Close", null)
-                    .show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Saved .torrent metadata file", Toast.LENGTH_SHORT).show();
-        }
+        startNativeTorrent(torrentUri);
     }
 
-    private void showNoTorrentClientDialog(String magnetUri) {
-        copyText("Magnet Link", magnetUri);
-        new AlertDialog.Builder(this)
-                .setTitle("No Torrent Client Installed")
-                .setMessage("Android requires a BitTorrent client app (e.g. LibreTorrent) to download peer-to-peer torrent swarms. The magnet link has been copied to your clipboard.")
-                .setPositiveButton("Install LibreTorrent (F-Droid)", (d, w) -> {
-                    Intent b = new Intent(this, BrowserActivity.class);
-                    b.putExtra(BrowserActivity.EXTRA_OPEN_URL, "https://f-droid.org/packages/org.proninyaroslav.libretorrent/");
-                    startActivity(b);
-                })
-                .setNegativeButton("Close", null)
-                .show();
+    private void startNativeTorrent(Uri torrentUri) {
+        statusText.setText("Starting native BitTorrent swarm download…");
+        executor.execute(() -> {
+            try {
+                String tName = NativeTorrentEngine.getInstance().startTorrentFile(this, torrentUri);
+                DownloadHistory.add(this, tName != null ? tName : "Torrent", torrentUri.toString(),
+                        "Native BitTorrent download started", true);
+                handler.post(() -> {
+                    statusText.setText("Native torrent active: " + (tName != null ? tName : "Swarm"));
+                    renderHistory();
+                    renderNativeTorrents();
+                    Toast.makeText(this, "Downloading " + (tName != null ? tName : "torrent") + " natively in FS", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    statusText.setText("Torrent start failed: " + e.getMessage());
+                    Toast.makeText(this, "Could not start torrent: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void renderNativeTorrents() {
+        if (nativeTorrentsContainer == null) return;
+        List<NativeTorrentEngine.TaskSnapshot> tasks = NativeTorrentEngine.getInstance().getSnapshots();
+        nativeTorrentsContainer.removeAllViews();
+        if (tasks.isEmpty()) return;
+
+        UiTheme.add(this, nativeTorrentsContainer,
+                UiTheme.text(this, "NATIVE BITTORRENT DOWNLOADS (" + tasks.size() + ")", 12, UiTheme.ORANGE, true), 6);
+
+        for (NativeTorrentEngine.TaskSnapshot t : tasks) {
+            LinearLayout card = UiTheme.card(this);
+            LinearLayout hdr = UiTheme.horizontal(this);
+            int badgeColor = t.finished ? UiTheme.GREEN : (t.paused ? UiTheme.AMBER : UiTheme.ORANGE);
+            hdr.addView(UiTheme.badge(this, t.stateLabel, badgeColor));
+            TextView nameTv = UiTheme.text(this, "  " + t.name, 14, UiTheme.TEXT_PRIMARY, true);
+            hdr.addView(nameTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            UiTheme.add(this, card, hdr, 6);
+
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(1000);
+            bar.setProgress(Math.round(Math.max(0f, Math.min(1f, t.progress)) * 1000f));
+            UiTheme.add(this, card, bar, 4);
+
+            String pct = String.format(Locale.US, "%.1f%%", t.progress * 100f);
+            String sizeStr = MobileTools.formatSize(t.downloadedBytes)
+                    + (t.totalBytes > 0 ? " / " + MobileTools.formatSize(t.totalBytes) : "");
+            String stats = pct + " · " + sizeStr
+                    + " · ↓ " + MobileTools.formatSize(t.downloadRate) + "/s"
+                    + " · Peers " + t.peers + " (Seeds " + t.seeds + ")";
+            UiTheme.add(this, card, UiTheme.text(this, stats, 11, UiTheme.TEXT_MUTED, false), 6);
+
+            if (t.error != null && !t.error.isEmpty()) {
+                UiTheme.add(this, card, UiTheme.text(this, "Error: " + t.error, 11, UiTheme.RED, false), 6);
+            }
+
+            Button pauseResumeBtn = UiTheme.compactButton(this, t.paused ? "Resume" : "Pause", () -> {
+                if (t.paused) NativeTorrentEngine.getInstance().resume(t.infoHash);
+                else NativeTorrentEngine.getInstance().pause(t.infoHash);
+                renderNativeTorrents();
+            });
+            Button removeBtn = UiTheme.compactButton(this, "Remove", () -> {
+                new AlertDialog.Builder(this)
+                        .setTitle("Remove Torrent")
+                        .setMessage("Remove " + t.name + "?")
+                        .setPositiveButton("Remove & Delete Files", (d, w) -> {
+                            NativeTorrentEngine.getInstance().remove(t.infoHash, true);
+                            renderNativeTorrents();
+                        })
+                        .setNeutralButton("Remove Only", (d, w) -> {
+                            NativeTorrentEngine.getInstance().remove(t.infoHash, false);
+                            renderNativeTorrents();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+
+            if (t.playableMediaFile != null) {
+                Button playBtn = UiTheme.primaryButton(this, "Play in FS Media Player", () -> {
+                    Intent playIntent = new Intent(this, MediaPlayerActivity.class);
+                    playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_URI, Uri.fromFile(t.playableMediaFile).toString());
+                    playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_TITLE, t.playableMediaFile.getName());
+                    startActivity(playIntent);
+                });
+                UiTheme.add(this, card, playBtn, 6);
+            }
+
+            UiTheme.add(this, card, UiTheme.row2(this, pauseResumeBtn, removeBtn), 0);
+            UiTheme.add(this, nativeTorrentsContainer, card, 8);
+        }
     }
 
     private void renderHistory() {

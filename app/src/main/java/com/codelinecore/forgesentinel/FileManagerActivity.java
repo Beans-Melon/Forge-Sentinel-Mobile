@@ -319,6 +319,7 @@ public class FileManagerActivity extends Activity {
         String[] opts;
         if (isTorrent) {
             opts = new String[]{
+                    "Download Content Natively (FS Engine)",
                     "Inspect / Open Torrent (Magnet)",
                     "Compute SHA-256 / MD5",
                     "Rename",
@@ -346,15 +347,19 @@ public class FileManagerActivity extends Activity {
                 .setTitle(file.getName())
                 .setItems(opts, (d, which) -> {
                     if (isTorrent) {
-                        if (which == 0) inspectTorrent(file);
-                        else if (which == 1) computeHash(file);
-                        else if (which == 2) {
+                        if (which == 0) {
+                            Intent dlIntent = new Intent(this, DownloadManagerActivity.class);
+                            dlIntent.putExtra(DownloadManagerActivity.EXTRA_TORRENT_URI, Uri.fromFile(file).toString());
+                            startActivity(dlIntent);
+                        } else if (which == 1) inspectTorrent(file);
+                        else if (which == 2) computeHash(file);
+                        else if (which == 3) {
                             promptName("Rename file", file.getName(), newName -> {
                                 File dest = new File(file.getParentFile(), newName);
                                 if (file.renameTo(dest)) renderDirectory();
                                 else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
                             });
-                        } else if (which == 3) {
+                        } else if (which == 4) {
                             confirmDeleteFile(file);
                         }
                         return;

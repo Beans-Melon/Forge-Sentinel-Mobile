@@ -18,10 +18,10 @@ import android.widget.TextView;
 final class UiTheme {
     static final int ORANGE = 0xFFFF6600;
     static final int ORANGE_SOFT = 0x33FF6600;
-    static final int BG = 0xFF0E1014;
-    static final int CARD = 0xFF181B22;
-    static final int CARD_ALT = 0xFF232732;
-    static final int BORDER = 0xFF2D3240;
+    static final int BG = 0xFF000000;
+    static final int CARD = 0xFF0A0A0D;
+    static final int CARD_ALT = 0xFF121216;
+    static final int BORDER = 0xFF1F1F26;
     static final int TEXT_PRIMARY = Color.WHITE;
     static final int TEXT_MUTED = 0xFFA5ABB8;
     static final int GREEN = 0xFF2ECC71;

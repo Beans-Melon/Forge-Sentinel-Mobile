@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class SegmentedDownloader {
     static final int SEGMENTS = 32;
-    private static final int POOL_SIZE = 8;
+    private static final int POOL_SIZE = 16;
 
     interface Listener {
         void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec);
