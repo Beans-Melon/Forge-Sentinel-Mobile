@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class BrowserActivity extends Activity {
     static final String EXTRA_OPEN_URL = "open_url";
-    private static final String HOME_URL = "https://duckduckgo.com";
+    private static final String FS_HOME_URL = "fs://home";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Set<String> detectedMediaUrls = new LinkedHashSet<>();
@@ -95,20 +95,28 @@ public class BrowserActivity extends Activity {
         LinearLayout navRow = UiTheme.horizontal(this);
 
         Button closeBtn = UiTheme.compactButton(this, "✕", this::finish);
+        Button homeBtn = UiTheme.compactButton(this, "🏠", this::loadFsHome);
         Button backBtn = UiTheme.compactButton(this, "←", () -> {
             if (webView.canGoBack()) webView.goBack();
         });
         Button fwdBtn = UiTheme.compactButton(this, "→", () -> {
             if (webView.canGoForward()) webView.goForward();
         });
-        Button reloadBtn = UiTheme.compactButton(this, "↻", () -> webView.reload());
+        Button reloadBtn = UiTheme.compactButton(this, "↻", () -> {
+            String cur = webView.getUrl();
+            if (cur == null || cur.startsWith("fs://") || "about:blank".equals(cur)) {
+                loadFsHome();
+            } else {
+                webView.reload();
+            }
+        });
         shieldBtn = UiTheme.compactButton(this, "Shield: ON", this::toggleShield);
         redirectBtn = UiTheme.compactButton(this, "No-Redirect: ON", this::toggleRedirectGuard);
         privateBtn = UiTheme.compactButton(this, "Private: OFF", this::togglePrivateMode);
         mediaBtn = UiTheme.compactButton(this, "Media (0)", this::showDetectedMediaDialog);
         Button historyBtn = UiTheme.compactButton(this, "Downloads", this::showDownloadHistoryDialog);
 
-        Button[] navBtns = {closeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn, historyBtn};
+        Button[] navBtns = {closeBtn, homeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn, historyBtn};
         for (int i = 0; i < navBtns.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -123,8 +131,8 @@ public class BrowserActivity extends Activity {
         // Address Bar + Go
         LinearLayout addrRow = UiTheme.horizontal(this);
         urlInput = new EditText(this);
-        urlInput.setText(HOME_URL);
-        urlInput.setHint("Enter URL or search…");
+        urlInput.setText("");
+        urlInput.setHint("Search or enter URL…");
         urlInput.setTextColor(UiTheme.TEXT_PRIMARY);
         urlInput.setHintTextColor(UiTheme.TEXT_MUTED);
         urlInput.setTextSize(13);
@@ -195,6 +203,15 @@ public class BrowserActivity extends Activity {
                 String url = request.getUrl().toString();
                 String lower = url.toLowerCase(java.util.Locale.US);
 
+                if (lower.startsWith("fs://downloads")) {
+                    openDownloadManager("", "", "");
+                    return true;
+                }
+                if (lower.startsWith("fs://go")) {
+                    String q = request.getUrl().getQueryParameter("q");
+                    if (q != null) navigateTo(q, false);
+                    return true;
+                }
                 if (lower.startsWith("magnet:")) {
                     openDownloadManager(url, "Magnet Link", "application/x-bittorrent");
                     return true;
@@ -209,10 +226,11 @@ public class BrowserActivity extends Activity {
                 }
 
                 String targetHost = request.getUrl().getHost() != null ? request.getUrl().getHost().toLowerCase(java.util.Locale.US) : "";
-                boolean isDownloadRedirect = lower.contains(".torrent") || lower.endsWith(".mp4")
-                        || lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".zip")
-                        || lower.endsWith(".apk") || lower.endsWith(".pdf");
-                if (redirectGuardEnabled && !request.hasGesture() && !isDownloadRedirect && !targetHost.isEmpty()
+                boolean isDownloadRedirect = lower.contains(".torrent") || lower.contains("torrent")
+                        || lower.endsWith(".mp4") || lower.endsWith(".mp3") || lower.endsWith(".m4a")
+                        || lower.endsWith(".zip") || lower.endsWith(".apk") || lower.endsWith(".pdf");
+                if (redirectGuardEnabled && !request.hasGesture() && !request.isRedirect()
+                        && !isDownloadRedirect && !targetHost.isEmpty()
                         && !targetHost.equals(allowedHost) && !targetHost.endsWith("." + allowedHost)) {
                     blockedCount++;
                     handler.post(() -> {
@@ -232,7 +250,13 @@ public class BrowserActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 detectedMediaUrls.clear();
                 handler.post(() -> {
-                    if (urlInput != null && url != null) urlInput.setText(url);
+                    if (urlInput != null) {
+                        if (url == null || url.startsWith("fs://") || "about:blank".equals(url)) {
+                            urlInput.setText("");
+                        } else {
+                            urlInput.setText(url);
+                        }
+                    }
                     updateMediaButton();
                 });
             }
@@ -259,6 +283,14 @@ public class BrowserActivity extends Activity {
                     updateMediaButton();
                 }
                 super.onLoadResource(view, url);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && !url.startsWith("fs://")) {
+                    scanPageForMedia(null);
+                }
             }
         });
 
@@ -293,7 +325,76 @@ public class BrowserActivity extends Activity {
 
         setContentView(root);
         String initialUrl = getIntent() != null ? getIntent().getStringExtra(EXTRA_OPEN_URL) : null;
-        webView.loadUrl(initialUrl != null && !initialUrl.trim().isEmpty() ? initialUrl.trim() : HOME_URL);
+        if (initialUrl != null && !initialUrl.trim().isEmpty()) {
+            navigateTo(initialUrl.trim(), false);
+        } else {
+            loadFsHome();
+        }
+    }
+
+    private void loadFsHome() {
+        allowedHost = "";
+        if (urlInput != null) urlInput.setText("");
+        webView.loadDataWithBaseURL(FS_HOME_URL, buildFsHomeHtml(), "text/html", "UTF-8", null);
+    }
+
+    private String buildFsHomeHtml() {
+        List<DownloadHistory.Entry> recent = DownloadHistory.list(this);
+        StringBuilder dlRows = new StringBuilder();
+        int max = Math.min(4, recent.size());
+        if (max == 0) {
+            dlRows.append("<div class='muted'>No downloads yet. Any download link or magnet opens in 32-Segment Download Manager.</div>");
+        } else {
+            for (int i = 0; i < max; i++) {
+                DownloadHistory.Entry e = recent.get(i);
+                dlRows.append("<div class='item'><b>").append(escapeHtml(e.fileName))
+                        .append("</b><br/><span class='muted'>").append(escapeHtml(e.summary)).append("</span></div>");
+            }
+        }
+
+        return "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
+                + "<style>"
+                + "body{margin:0;padding:18px;background:#0e1014;color:#fff;font-family:sans-serif;}"
+                + ".logo{font-size:22px;font-weight:800;letter-spacing:0.5px;color:#fff;}"
+                + ".logo span{color:#ff6600;}"
+                + ".sub{font-size:12px;color:#a5abb8;margin-top:4px;margin-bottom:14px;}"
+                + ".pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;}"
+                + ".pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;background:#181b22;border:1px solid #2d3240;color:#2ecc71;}"
+                + ".card{background:#181b22;border:1px solid #2d3240;border-radius:14px;padding:14px;margin-bottom:12px;}"
+                + ".lbl{font-size:11px;font-weight:700;color:#a5abb8;margin-bottom:8px;letter-spacing:0.5px;}"
+                + ".search{display:flex;gap:8px;}"
+                + "input{flex:1;padding:11px 12px;border-radius:10px;border:1px solid #2d3240;background:#232732;color:#fff;font-size:14px;}"
+                + "button{padding:11px 16px;border-radius:10px;border:0;background:#ff6600;color:#fff;font-weight:700;font-size:14px;}"
+                + ".grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}"
+                + ".tile{display:block;text-decoration:none;background:#232732;border:1px solid #2d3240;border-radius:10px;padding:12px;color:#fff;font-size:13px;font-weight:700;text-align:center;}"
+                + ".tile.accent{background:#ff6600;border-color:#ff6600;}"
+                + ".item{padding:8px 0;border-top:1px solid #2d3240;font-size:13px;}"
+                + ".muted{font-size:12px;color:#a5abb8;}"
+                + "</style></head><body>"
+                + "<div class='logo'>FORGE <span>SENTINEL</span> BROWSER</div>"
+                + "<div class='sub'>Mobile Hardened WebView · Anti-Redirect · 32-Segment Engine</div>"
+                + "<div class='pills'>"
+                + "<div class='pill'>Shield: " + (shieldEnabled ? "ON" : "OFF") + "</div>"
+                + "<div class='pill'>No-Redirect: " + (redirectGuardEnabled ? "ON" : "OFF") + "</div>"
+                + "<div class='pill'>32-Seg Accelerator</div>"
+                + "</div>"
+                + "<div class='card'><div class='lbl'>SEARCH OR NAVIGATE</div>"
+                + "<form class='search' action='fs://go' method='get'>"
+                + "<input name='q' placeholder='Search web or enter https://...'/>"
+                + "<button type='submit'>Go</button></form></div>"
+                + "<div class='card'><div class='lbl'>QUICK ACCESS</div><div class='grid'>"
+                + "<a class='tile accent' href='fs://downloads'>Download Manager</a>"
+                + "<a class='tile' href='https://forge-sentinel.vlmilan24.workers.dev/'>Forge Sentinel</a>"
+                + "<a class='tile' href='https://github.com'>GitHub</a>"
+                + "<a class='tile' href='https://duckduckgo.com'>DuckDuckGo</a>"
+                + "</div></div>"
+                + "<div class='card'><div class='lbl'>RECENT DOWNLOADS</div>" + dlRows + "</div>"
+                + "</body></html>";
+    }
+
+    private static String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void toggleShield() {
@@ -359,26 +460,59 @@ public class BrowserActivity extends Activity {
         }
     }
 
-    private void showDetectedMediaDialog() {
-        if (detectedMediaUrls.isEmpty()) {
-            Toast.makeText(this, "No direct media streams detected on this page yet.", Toast.LENGTH_SHORT).show();
+    private void scanPageForMedia(Runnable afterScan) {
+        if (webView == null) {
+            if (afterScan != null) afterScan.run();
             return;
         }
-        List<String> urls = new ArrayList<>(detectedMediaUrls);
-        String[] labels = new String[urls.size()];
-        for (int i = 0; i < urls.size(); i++) {
-            String u = urls.get(i);
-            String guess = URLUtil.guessFileName(u, null, null);
-            labels[i] = guess + "\n" + u;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Detected Media Streams (" + urls.size() + ")")
-                .setItems(labels, (d, which) -> {
-                    String u = urls.get(which);
-                    promptSave32Segment(u, URLUtil.guessFileName(u, null, null), "*/*");
-                })
-                .setPositiveButton("Close", null)
-                .show();
+        String js = "(function(){var r=[];var els=document.querySelectorAll('video,audio,source,a[href]');"
+                + "for(var i=0;i<els.length;i++){var u=els[i].currentSrc||els[i].src||els[i].href||'';"
+                + "if(u&&(u.indexOf('http')===0||u.indexOf('magnet:')===0))r.push(u);}"
+                + "var m=document.querySelector('meta[property=\"og:video\"],meta[property=\"og:audio\"]');"
+                + "if(m&&m.content)r.push(m.content);"
+                + "return JSON.stringify(r.slice(0,80));})();";
+        webView.evaluateJavascript(js, value -> {
+            try {
+                if (value != null && !"null".equals(value)) {
+                    String unquoted = new org.json.JSONTokener(value).nextValue().toString();
+                    org.json.JSONArray arr = new org.json.JSONArray(unquoted);
+                    for (int i = 0; i < arr.length(); i++) {
+                        String u = arr.optString(i, "");
+                        if (u.startsWith("magnet:") || BrowserShield.isMediaUrl(u)) {
+                            detectedMediaUrls.add(u);
+                        }
+                    }
+                    updateMediaButton();
+                }
+            } catch (Exception ignored) {}
+            if (afterScan != null) afterScan.run();
+        });
+    }
+
+    private void showDetectedMediaDialog() {
+        scanPageForMedia(() -> {
+            if (detectedMediaUrls.isEmpty()) {
+                Toast.makeText(this, "No downloadable media links detected on this page yet. Start playing a video/audio or tap a link.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            List<String> urls = new ArrayList<>(detectedMediaUrls);
+            String[] labels = new String[urls.size()];
+            for (int i = 0; i < urls.size(); i++) {
+                String u = urls.get(i);
+                String tag = BrowserShield.guessMediaFormatTag(u);
+                String guess = u.startsWith("magnet:") ? "Magnet Link" : URLUtil.guessFileName(u, null, null);
+                labels[i] = "[" + tag + "] " + guess + "\n" + u;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Send Media to Downloads (" + urls.size() + ")")
+                    .setItems(labels, (d, which) -> {
+                        String u = urls.get(which);
+                        String guess = u.startsWith("magnet:") ? "Magnet Link" : URLUtil.guessFileName(u, null, null);
+                        openDownloadManager(u, guess, "*/*");
+                    })
+                    .setPositiveButton("Close", null)
+                    .show();
+        });
     }
 
     private void showDownloadHistoryDialog() {
@@ -391,7 +525,18 @@ public class BrowserActivity extends Activity {
 
     private void openDownloadManager(String url, String fileName, String mimeType) {
         Intent i = new Intent(this, DownloadManagerActivity.class);
-        if (url != null && !url.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_URL, url);
+        if (url != null && !url.isEmpty()) {
+            i.putExtra(DownloadManagerActivity.EXTRA_URL, url);
+            try {
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) {
+                    i.putExtra(DownloadManagerActivity.EXTRA_COOKIE, cookie);
+                }
+            } catch (Exception ignored) {}
+            if (webView != null && webView.getUrl() != null && !webView.getUrl().startsWith("fs://")) {
+                i.putExtra(DownloadManagerActivity.EXTRA_REFERER, webView.getUrl());
+            }
+        }
         if (fileName != null && !fileName.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_FILENAME, fileName);
         if (mimeType != null && !mimeType.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_MIME, mimeType);
         startActivity(i);

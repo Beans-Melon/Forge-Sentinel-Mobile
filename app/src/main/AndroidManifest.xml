@@ -52,6 +52,12 @@
             android:name=".DownloadManagerActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".MediaPlayerActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:exported="false"
+            android:supportsPictureInPicture="true" />
+
         <service
             android:name=".SentinelService"
             android:exported="false"

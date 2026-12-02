@@ -374,8 +374,10 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Device overview"), 8);
         UiTheme.add(this, pane, UiTheme.row2(this,
                 UiTheme.primaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
-                UiTheme.primaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY))), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Full-Screen File Manager →", this::openFileManagerDialog), 12);
+                UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 8);
+        UiTheme.add(this, pane, UiTheme.row2(this,
+                UiTheme.secondaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)),
+                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog)), 12);
 
         memBar = UiTheme.meter(this);
         memBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
@@ -608,11 +610,13 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Sentinel Tools"), 10);
 
         LinearLayout fmCard = UiTheme.card(this);
-        UiTheme.add(this, fmCard, UiTheme.text(this, "FULL-SCREEN FILE MANAGER", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, fmCard, UiTheme.text(this, "FULL-SCREEN FILE MANAGER & MEDIA PLAYER", 12, UiTheme.TEXT_MUTED, true), 6);
         UiTheme.add(this, fmCard, UiTheme.text(this,
-                "Full-window file browser with quick storage chips, search, sort, create, rename, delete, duplicate, SHA-256, text editor, and PDF export.",
+                "Full-window file browser with quick storage chips, search, sort, create, rename, delete, duplicate, SHA-256, text editor, PDF export, and local VLC-style FS Media Player.",
                 13, UiTheme.TEXT_PRIMARY, false), 10);
-        UiTheme.add(this, fmCard, UiTheme.primaryButton(this, "Open Full-Screen File Manager →", this::openFileManagerDialog), 0);
+        UiTheme.add(this, fmCard, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "File Manager →", this::openFileManagerDialog),
+                UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 0);
         UiTheme.add(this, pane, fmCard, 10);
 
         LinearLayout suiteCard = UiTheme.card(this);

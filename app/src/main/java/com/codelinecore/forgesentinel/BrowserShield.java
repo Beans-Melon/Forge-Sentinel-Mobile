@@ -58,11 +58,42 @@ final class BrowserShield {
     static boolean isMediaUrl(String url) {
         if (url == null) return false;
         String lower = url.toLowerCase(Locale.US);
+        if (lower.startsWith("blob:") || lower.startsWith("data:")) return false;
+        String pathOnly = lower;
+        int q = pathOnly.indexOf('?');
+        if (q >= 0) pathOnly = pathOnly.substring(0, q);
+        if (pathOnly.endsWith(".mp4") || pathOnly.endsWith(".m4a")
+                || pathOnly.endsWith(".mp3") || pathOnly.endsWith(".webm")
+                || pathOnly.endsWith(".mkv") || pathOnly.endsWith(".mov")
+                || pathOnly.endsWith(".aac") || pathOnly.endsWith(".ogg")
+                || pathOnly.endsWith(".opus") || pathOnly.endsWith(".wav")
+                || pathOnly.endsWith(".flac") || pathOnly.endsWith(".m3u8")
+                || pathOnly.endsWith(".mpd") || pathOnly.endsWith(".torrent")) {
+            return true;
+        }
+        return lower.contains("mime=video%2f") || lower.contains("mime=video/")
+                || lower.contains("mime=audio%2f") || lower.contains("mime=audio/");
+    }
+
+    static String guessMediaFormatTag(String url) {
+        if (url == null) return "MEDIA";
+        String lower = url.toLowerCase(Locale.US);
         int q = lower.indexOf('?');
-        if (q >= 0) lower = lower.substring(0, q);
-        return lower.endsWith(".mp4") || lower.endsWith(".m4a")
-                || lower.endsWith(".mp3") || lower.endsWith(".webm")
-                || lower.endsWith(".mkv");
+        String pathOnly = q >= 0 ? lower.substring(0, q) : lower;
+        if (pathOnly.endsWith(".mp4") || lower.contains("video/mp4") || lower.contains("video%2fmp4")) return "MP4";
+        if (pathOnly.endsWith(".mp3") || lower.contains("audio/mpeg") || lower.contains("audio%2fmpeg")) return "MP3";
+        if (pathOnly.endsWith(".m4a") || lower.contains("audio/mp4") || lower.contains("audio%2fmp4")) return "M4A";
+        if (pathOnly.endsWith(".webm") || lower.contains("webm")) return "WEBM";
+        if (pathOnly.endsWith(".mkv")) return "MKV";
+        if (pathOnly.endsWith(".mov")) return "MOV";
+        if (pathOnly.endsWith(".aac")) return "AAC";
+        if (pathOnly.endsWith(".ogg") || pathOnly.endsWith(".opus")) return "OGG";
+        if (pathOnly.endsWith(".wav")) return "WAV";
+        if (pathOnly.endsWith(".flac")) return "FLAC";
+        if (pathOnly.endsWith(".m3u8")) return "HLS/M3U8";
+        if (pathOnly.endsWith(".mpd")) return "DASH/MPD";
+        if (pathOnly.endsWith(".torrent")) return "TORRENT";
+        return "MEDIA";
     }
 
     /**

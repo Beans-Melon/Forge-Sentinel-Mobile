@@ -299,7 +299,12 @@ public class FileManagerActivity extends Activity {
         String lower = name.toLowerCase(Locale.US);
         if (lower.endsWith(".pdf")) return "PDF";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) return "IMG";
-        if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".mov")) return "VID";
+        if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".mov")
+                || lower.endsWith(".webm") || lower.endsWith(".avi") || lower.endsWith(".3gp")
+                || lower.endsWith(".m4v") || lower.endsWith(".ts")) return "VID";
+        if (lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".aac")
+                || lower.endsWith(".ogg") || lower.endsWith(".opus") || lower.endsWith(".wav")
+                || lower.endsWith(".flac")) return "AUD";
         if (lower.endsWith(".apk")) return "APK";
         if (lower.endsWith(".torrent")) return "TOR";
         if (lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z")) return "ZIP";
@@ -308,22 +313,35 @@ public class FileManagerActivity extends Activity {
     }
 
     private void showFileActions(File file) {
-        boolean isTorrent = file.getName().toLowerCase(Locale.US).endsWith(".torrent");
-        String[] opts = isTorrent
-                ? new String[]{
-                        "Inspect / Open Torrent (Magnet)",
-                        "Compute SHA-256 / MD5",
-                        "Rename",
-                        "Delete"
-                }
-                : new String[]{
-                        "Edit in Text Editor",
-                        "Convert text → PDF (save here)",
-                        "Duplicate file here",
-                        "Compute SHA-256 / MD5",
-                        "Rename",
-                        "Delete"
-                };
+        String tag = fileTag(file.getName());
+        boolean isTorrent = "TOR".equals(tag);
+        boolean isMedia = "VID".equals(tag) || "AUD".equals(tag);
+        String[] opts;
+        if (isTorrent) {
+            opts = new String[]{
+                    "Inspect / Open Torrent (Magnet)",
+                    "Compute SHA-256 / MD5",
+                    "Rename",
+                    "Delete"
+            };
+        } else if (isMedia) {
+            opts = new String[]{
+                    "Play in FS Media Player",
+                    "Duplicate file here",
+                    "Compute SHA-256 / MD5",
+                    "Rename",
+                    "Delete"
+            };
+        } else {
+            opts = new String[]{
+                    "Edit in Text Editor",
+                    "Convert text → PDF (save here)",
+                    "Duplicate file here",
+                    "Compute SHA-256 / MD5",
+                    "Rename",
+                    "Delete"
+            };
+        }
         new AlertDialog.Builder(this)
                 .setTitle(file.getName())
                 .setItems(opts, (d, which) -> {
@@ -337,6 +355,27 @@ public class FileManagerActivity extends Activity {
                                 else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
                             });
                         } else if (which == 3) {
+                            confirmDeleteFile(file);
+                        }
+                        return;
+                    }
+                    if (isMedia) {
+                        if (which == 0) {
+                            Intent playIntent = new Intent(this, MediaPlayerActivity.class);
+                            playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_URI, Uri.fromFile(file).toString());
+                            playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_TITLE, file.getName());
+                            startActivity(playIntent);
+                        } else if (which == 1) {
+                            duplicateFile(file);
+                        } else if (which == 2) {
+                            computeHash(file);
+                        } else if (which == 3) {
+                            promptName("Rename file", file.getName(), newName -> {
+                                File dest = new File(file.getParentFile(), newName);
+                                if (file.renameTo(dest)) renderDirectory();
+                                else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
+                            });
+                        } else if (which == 4) {
                             confirmDeleteFile(file);
                         }
                         return;

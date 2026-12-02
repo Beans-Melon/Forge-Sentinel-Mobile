@@ -34,6 +34,11 @@ final class SegmentedDownloader {
     private SegmentedDownloader() {}
 
     static void download(Context ctx, String urlStr, Uri outputUri, AtomicBoolean cancelFlag, Listener listener) {
+        download(ctx, urlStr, outputUri, null, null, cancelFlag, listener);
+    }
+
+    static void download(Context ctx, String urlStr, Uri outputUri, String cookie, String referer,
+                         AtomicBoolean cancelFlag, Listener listener) {
         File tempFile = new File(ctx.getCacheDir(), "fs_32seg_" + System.currentTimeMillis() + ".tmp");
         float[] segProgress = new float[SEGMENTS];
         int[] segStates = new int[SEGMENTS];
@@ -47,7 +52,7 @@ final class SegmentedDownloader {
             probe.setInstanceFollowRedirects(true);
             probe.setConnectTimeout(12000);
             probe.setReadTimeout(12000);
-            probe.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.20");
+            applyHeaders(probe, cookie, referer);
             int code = probe.getResponseCode();
             long totalBytes = probe.getContentLengthLong();
             String acceptRanges = probe.getHeaderField("Accept-Ranges");
@@ -55,13 +60,13 @@ final class SegmentedDownloader {
 
             if (code >= 400 || totalBytes <= 0) {
                 // Fallback single-stream download with 32-segment visual mapping
-                singleStreamFallback(ctx, urlStr, outputUri, cancelFlag, listener, segProgress, segStates, startTimeMs);
+                singleStreamFallback(ctx, urlStr, outputUri, cookie, referer, cancelFlag, listener, segProgress, segStates, startTimeMs);
                 return;
             }
 
             boolean supportsRange = "bytes".equalsIgnoreCase(acceptRanges) && totalBytes >= SEGMENTS * 1024L;
             if (!supportsRange) {
-                singleStreamFallback(ctx, urlStr, outputUri, cancelFlag, listener, segProgress, segStates, startTimeMs);
+                singleStreamFallback(ctx, urlStr, outputUri, cookie, referer, cancelFlag, listener, segProgress, segStates, startTimeMs);
                 return;
             }
 
@@ -88,7 +93,7 @@ final class SegmentedDownloader {
                             conn.setInstanceFollowRedirects(true);
                             conn.setConnectTimeout(15000);
                             conn.setReadTimeout(30000);
-                            conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.30");
+                            applyHeaders(conn, cookie, referer);
                             conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
 
                             int c = conn.getResponseCode();
@@ -174,10 +179,22 @@ final class SegmentedDownloader {
         }
     }
 
+    private static void applyHeaders(HttpURLConnection conn, String cookie, String referer) {
+        conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.32");
+        if (cookie != null && !cookie.isEmpty()) {
+            conn.setRequestProperty("Cookie", cookie);
+        }
+        if (referer != null && !referer.isEmpty()) {
+            conn.setRequestProperty("Referer", referer);
+        }
+    }
+
     private static void singleStreamFallback(
             Context ctx,
             String urlStr,
             Uri outputUri,
+            String cookie,
+            String referer,
             AtomicBoolean cancelFlag,
             Listener listener,
             float[] segProgress,
@@ -188,7 +205,7 @@ final class SegmentedDownloader {
         conn.setInstanceFollowRedirects(true);
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(30000);
-        conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.20");
+        applyHeaders(conn, cookie, referer);
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) {
             conn.disconnect();

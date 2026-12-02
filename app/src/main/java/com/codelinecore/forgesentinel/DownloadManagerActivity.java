@@ -38,6 +38,8 @@ public class DownloadManagerActivity extends Activity {
     static final String EXTRA_URL = "dl_url";
     static final String EXTRA_FILENAME = "dl_filename";
     static final String EXTRA_MIME = "dl_mime";
+    static final String EXTRA_COOKIE = "dl_cookie";
+    static final String EXTRA_REFERER = "dl_referer";
     private static final int REQ_SAVE_FILE = 5201;
 
     private enum Filter {
@@ -69,6 +71,8 @@ public class DownloadManagerActivity extends Activity {
     private boolean running;
     private String activeUrl = "";
     private String activeName = "download.bin";
+    private String activeCookie = "";
+    private String activeReferer = "";
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -194,6 +198,8 @@ public class DownloadManagerActivity extends Activity {
         String url = i.getStringExtra(EXTRA_URL);
         String name = i.getStringExtra(EXTRA_FILENAME);
         String mime = i.getStringExtra(EXTRA_MIME);
+        activeCookie = i.getStringExtra(EXTRA_COOKIE) != null ? i.getStringExtra(EXTRA_COOKIE) : "";
+        activeReferer = i.getStringExtra(EXTRA_REFERER) != null ? i.getStringExtra(EXTRA_REFERER) : "";
         if (url != null && !url.trim().isEmpty()) {
             urlInput.setText(url.trim());
             String lower = url.toLowerCase(Locale.US);
@@ -201,9 +207,10 @@ public class DownloadManagerActivity extends Activity {
                 selectedFormat = "Torrent";
             } else if (lower.contains(".mp3") || (mime != null && mime.contains("mpeg"))) {
                 selectedFormat = "MP3";
-            } else if (lower.contains(".m4a")) {
+            } else if (lower.contains(".m4a") || lower.contains(".aac") || lower.contains("audio/mp4")) {
                 selectedFormat = "M4A";
-            } else if (lower.contains(".mp4") || (mime != null && mime.contains("mp4"))) {
+            } else if (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mkv")
+                    || (mime != null && mime.contains("mp4"))) {
                 selectedFormat = "MP4";
             }
         }
@@ -318,7 +325,7 @@ public class DownloadManagerActivity extends Activity {
         cancelBtn.setVisibility(View.VISIBLE);
         statusText.setText("Connecting 32 segments for " + fileName + "…");
 
-        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, cancelFlag,
+        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, activeCookie, activeReferer, cancelFlag,
                 new SegmentedDownloader.Listener() {
                     @Override
                     public void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec) {
@@ -359,7 +366,15 @@ public class DownloadManagerActivity extends Activity {
                     .setTitle("Torrent Ready")
                     .setMessage(msg)
                     .setPositiveButton("Open in Torrent App", (d, w) -> {
-                        if (!TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
+                        boolean opened = false;
+                        try {
+                            Intent openTor = new Intent(Intent.ACTION_VIEW);
+                            openTor.setDataAndType(torrentUri, "application/x-bittorrent");
+                            openTor.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(openTor);
+                            opened = true;
+                        } catch (Exception ignored) {}
+                        if (!opened && !TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
                             showNoTorrentClientDialog(info.magnetUri);
                         }
                     })
