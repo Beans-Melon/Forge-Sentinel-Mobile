@@ -62,7 +62,7 @@ public class BrowserActivity extends Activity {
     private Button privateBtn;
     private Button mediaBtn;
 
-    private String allowedHost = "duckduckgo.com";
+    private String allowedHost = "";
     private boolean shieldEnabled = true;
     private boolean redirectGuardEnabled = true;
     private boolean privateMode = false;
@@ -170,7 +170,8 @@ public class BrowserActivity extends Activity {
         HorizontalScrollView bmScroll = new HorizontalScrollView(this);
         bmScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout bmRow = UiTheme.horizontal(this);
-        addBookmarkChip(bmRow, "DuckDuckGo", "https://duckduckgo.com");
+        Button searchTab = UiTheme.primaryButton(this, "Forge Sentinel Search", this::loadFsHome);
+        bmRow.addView(searchTab);
         addBookmarkChip(bmRow, "Google", "https://www.google.com");
         addBookmarkChip(bmRow, "GitHub", "https://github.com");
         addBookmarkChip(bmRow, "Forge Sentinel", "https://forge-sentinel.vlmilan24.workers.dev/");
@@ -210,7 +211,8 @@ public class BrowserActivity extends Activity {
                     openDownloadManager("", "", "");
                     return true;
                 }
-                if (lower.startsWith("fs://go")) {
+                if ("fs".equals(request.getUrl().getScheme()) && "go".equals(request.getUrl().getHost())) {
+                    if (!request.isForMainFrame() || !FS_HOME_URL.equals(view.getUrl())) return true;
                     String q = request.getUrl().getQueryParameter("q");
                     if (q != null) navigateTo(q, false);
                     return true;
@@ -338,7 +340,7 @@ public class BrowserActivity extends Activity {
     private void loadFsHome() {
         allowedHost = "";
         if (urlInput != null) urlInput.setText("");
-        webView.loadDataWithBaseURL(FS_HOME_URL, buildFsHomeHtml(), "text/html", "UTF-8", null);
+        webView.loadDataWithBaseURL(FS_HOME_URL, buildFsHomeHtml(), "text/html", "UTF-8", FS_HOME_URL);
     }
 
     private String buildFsHomeHtml() {
@@ -381,15 +383,14 @@ public class BrowserActivity extends Activity {
                 + "<div class='pill'>No-Redirect: " + (redirectGuardEnabled ? "ON" : "OFF") + "</div>"
                 + "<div class='pill'>32-Seg Accelerator</div>"
                 + "</div>"
-                + "<div class='card'><div class='lbl'>SEARCH OR NAVIGATE</div>"
+                + "<div class='card'><div class='lbl'>FORGE SENTINEL SEARCH</div>"
                 + "<form class='search' action='fs://go' method='get'>"
-                + "<input name='q' placeholder='Search web or enter https://...'/>"
-                + "<button type='submit'>Go</button></form></div>"
+                + "<input name='q' aria-label='Forge Sentinel Search' placeholder='Search the web or enter an address'/>"
+                + "<button type='submit'>Search</button></form></div>"
                 + "<div class='card'><div class='lbl'>QUICK ACCESS</div><div class='grid'>"
                 + "<a class='tile accent' href='fs://downloads'>Download Manager</a>"
                 + "<a class='tile' href='https://forge-sentinel.vlmilan24.workers.dev/'>Forge Sentinel</a>"
                 + "<a class='tile' href='https://github.com'>GitHub</a>"
-                + "<a class='tile' href='https://duckduckgo.com'>DuckDuckGo</a>"
                 + "</div></div>"
                 + "<div class='card'><div class='lbl'>RECENT DOWNLOADS</div>" + dlRows + "</div>"
                 + "</body></html>";
@@ -531,13 +532,23 @@ public class BrowserActivity extends Activity {
         if (url != null && !url.isEmpty()) {
             i.putExtra(DownloadManagerActivity.EXTRA_URL, url);
             try {
-                String cookie = CookieManager.getInstance().getCookie(url);
+                String cookie = !privateMode && url.startsWith("https://")
+                        ? CookieManager.getInstance().getCookie(url) : null;
                 if (cookie != null && !cookie.isEmpty()) {
                     i.putExtra(DownloadManagerActivity.EXTRA_COOKIE, cookie);
                 }
             } catch (Exception ignored) {}
-            if (webView != null && webView.getUrl() != null && !webView.getUrl().startsWith("fs://")) {
-                i.putExtra(DownloadManagerActivity.EXTRA_REFERER, webView.getUrl());
+            if (!privateMode && webView != null && webView.getUrl() != null) {
+                try {
+                    java.net.URI file = DownloadSource.webUrl(url);
+                    java.net.URI page = DownloadSource.webUrl(webView.getUrl());
+                    if (DownloadSource.sameOrigin(file, page)) {
+                        i.putExtra(DownloadManagerActivity.EXTRA_REFERER,
+                                page.getScheme() + "://" + page.getAuthority() + "/");
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Built-in pages and magnets have no HTTP origin.
+                }
             }
         }
         if (fileName != null && !fileName.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_FILENAME, fileName);
@@ -565,7 +576,7 @@ public class BrowserActivity extends Activity {
         } else if (input.contains(".") && !input.contains(" ")) {
             target = "https://" + input;
         } else {
-            target = "https://duckduckgo.com/?q=" + Uri.encode(input);
+            target = "https://www.google.com/search?q=" + Uri.encode(input);
         }
 
         if (!skipSafetyPrompt) {

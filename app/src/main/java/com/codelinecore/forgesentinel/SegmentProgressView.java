@@ -97,6 +97,25 @@ public class SegmentProgressView extends View {
         invalidate();
     }
 
+    void finishTransfer(boolean success, boolean cancelled) {
+        if (cancelled) {
+            reset();
+            return;
+        }
+        if (!success) {
+            boolean marked = false;
+            for (int i = 0; i < SEGMENT_COUNT; i++) {
+                if (states[i] == STATE_ACTIVE || states[i] == STATE_ERROR) {
+                    states[i] = STATE_ERROR;
+                    marked = true;
+                }
+            }
+            if (!marked) states[SEGMENT_COUNT - 1] = STATE_ERROR;
+        }
+        stopAnimation();
+        invalidate();
+    }
+
     private void startAnimation() {
         if (animator != null && animator.isRunning()) return;
         animator = ValueAnimator.ofFloat(0f, 1f);
@@ -164,11 +183,15 @@ public class SegmentProgressView extends View {
             } else if (state == STATE_ERROR) {
                 canvas.drawRoundRect(rect, radius, radius, errorPaint);
             } else if (state == STATE_ACTIVE || p > 0f) {
-                float fillH = Math.max(cellH * 0.25f, cellH * p);
+                if (state == STATE_ACTIVE) {
+                    pulsePaint.setAlpha(55 + (int) (70 * Math.sin(Math.PI * animPhase)));
+                    canvas.drawRoundRect(rect, radius, radius, pulsePaint);
+                }
+                float fillH = cellH * p;
                 rect.set(left, bottom - fillH, right, bottom);
                 float wave = (float) (0.5 + 0.5 * Math.sin((animPhase * 2.0 * Math.PI) + (i * 0.45)));
-                Paint pnt = wave > 0.55f ? pulsePaint : activePaint;
-                canvas.drawRoundRect(rect, radius, radius, pnt);
+                activePaint.setAlpha(wave > 0.55f ? 255 : 205);
+                if (fillH > 0) canvas.drawRoundRect(rect, radius, radius, activePaint);
             }
         }
     }

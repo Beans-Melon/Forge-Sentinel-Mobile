@@ -357,6 +357,8 @@ final class NativeTorrentEngine {
             byte[] buf = new byte[16384];
             int n;
             while ((n = in.read(buf)) != -1) {
+                if (n > 4 * 1024 * 1024 - out.size())
+                    throw new java.io.IOException("Torrent metadata exceeds 4 MiB.");
                 out.write(buf, 0, n);
             }
             return out.toByteArray();
