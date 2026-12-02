@@ -993,7 +993,7 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
     private void updateBadge(String text, int color) {
         statusBadge.setText(text);
         statusBadge.setTextColor(color);
-        statusBadge.setBackground(UiTheme.outlinedRounded(this, UiTheme.CARD_ALT, color, 8));
+        statusBadge.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, color, 8, this));
     }
 
     private String resolveDisplayName(Uri uri) {
