@@ -3,6 +3,9 @@ package com.codelinecore.forgesentinel;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
 import android.provider.Settings;
 
@@ -16,17 +19,21 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
 
 /**
- * Checks GitHub /releases/latest, downloads the APK asset, verifies SHA-256 if provided,
+ * Checks GitHub /releases/latest, downloads the APK asset, verifies the asset digest, package identity, version and signer,
  * and launches Android's package installer — mirroring Forge Sentinel's one-press updater.
  */
 final class UpdateManager {
     static final String DEFAULT_REPO = "Beans-Melon/Forge-Sentinel-Mobile";
     private static final String PREFS = "fs_updater";
+    private static final long MAX_APK_BYTES = 256L * 1024L * 1024L;
+    private static final String EXPOSED_DEBUG_CERT =
+            "59129700c2609a517b8629d92fb2c44fefc9b6965b5178688e45a8481f0acf99";
 
     static final class ReleaseInfo {
         final String tagName;
@@ -93,7 +100,10 @@ final class UpdateManager {
     }
 
     static ReleaseInfo checkLatestSync(Context ctx, String currentVersion) throws Exception {
+        requireTrustedInstalledSigner(ctx);
         String repo = getRepo(ctx);
+        if (!repo.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))
+            throw new IllegalArgumentException("Enter a GitHub repository as owner/name.");
         String apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
         HttpURLConnection conn = openApiConn(ctx, apiUrl, currentVersion);
 
@@ -139,6 +149,7 @@ final class UpdateManager {
 
     private static HttpURLConnection openApiConn(Context ctx, String apiUrl, String currentVersion) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(apiUrl).openConnection();
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
@@ -159,98 +170,141 @@ final class UpdateManager {
         String notes = json.optString("body", "");
         String htmlUrl = json.optString("html_url", "https://github.com/" + repo + "/releases");
 
-        JSONArray assets = json.optJSONArray("assets");
-        String apkName = null;
-        String downloadUrl = null;
-        long sizeBytes = 0L;
-        String expectedSha256 = null;
-
-        if (assets != null) {
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject a = assets.getJSONObject(i);
-                String name = a.optString("name", "");
-                if (!name.toLowerCase(Locale.US).endsWith(".apk")) continue;
-                boolean preferred = name.toLowerCase(Locale.US).contains("release")
-                        || name.toLowerCase(Locale.US).contains("forge-sentinel");
-                if (downloadUrl == null || preferred) {
-                    apkName = name;
-                    downloadUrl = a.optString("browser_download_url", "");
-                    String apiAssetUrl = a.optString("url", "");
-                    if (!getToken(ctx).isEmpty() && !apiAssetUrl.isEmpty()) {
-                        downloadUrl = apiAssetUrl;
-                    }
-                    sizeBytes = a.optLong("size", 0L);
-                    String digest = a.optString("digest", "");
-                    if (digest.startsWith("sha256:")) {
-                        expectedSha256 = digest.substring("sha256:".length()).trim().toLowerCase(Locale.US);
-                    }
-                    if (preferred) break;
-                }
-            }
-        }
-
-        if (downloadUrl == null || downloadUrl.isEmpty()) {
+        if (!tagName.matches("v[0-9]+(?:\\.[0-9]+){1,2}") || json.optBoolean("prerelease", false))
             return null;
-        }
 
-        boolean newer = compareVersions(remoteVersion, normalizeVersion(currentVersion)) > 0;
-        return new ReleaseInfo(tagName, remoteVersion, title, notes, htmlUrl, apkName, downloadUrl, sizeBytes, expectedSha256, newer);
+        JSONArray assets = json.optJSONArray("assets");
+        if (assets == null) return null;
+        String expectedName = "Forge-Sentinel-Mobile-v" + remoteVersion + "-release.apk";
+        String expectedUrl = "https://github.com/" + repo + "/releases/download/" + tagName + "/" + expectedName;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.getJSONObject(i);
+            if (!expectedName.equals(asset.optString("name"))
+                    || !expectedUrl.equals(asset.optString("browser_download_url"))) continue;
+            long size = asset.optLong("size", 0L);
+            String digest = asset.optString("digest", "").toLowerCase(Locale.ROOT);
+            if (size <= 0 || size > MAX_APK_BYTES || !digest.matches("sha256:[0-9a-f]{64}")) continue;
+            String url = expectedUrl;
+            if (!getToken(ctx).isEmpty()) {
+                long assetId = asset.optLong("id", 0);
+                if (assetId <= 0) continue;
+                url = "https://api.github.com/repos/" + repo + "/releases/assets/" + assetId;
+            }
+            boolean newer = compareVersions(remoteVersion, normalizeVersion(currentVersion)) > 0;
+            return new ReleaseInfo(tagName, remoteVersion, title, notes, htmlUrl, expectedName,
+                    url, size, digest.substring(7), newer);
+        }
+        return null;
     }
 
-    static Uri downloadAndVerifySync(Context ctx, ReleaseInfo release, String currentVersion, DownloadListener listener) throws Exception {
-        File updatesDir = new File(ctx.getCacheDir(), "updates");
-        if (!updatesDir.exists() && !updatesDir.mkdirs()) {
-            throw new IllegalStateException("Could not create updates cache directory.");
+    static Uri downloadAndVerifySync(Context ctx, ReleaseInfo release, String currentVersion,
+                                     DownloadListener listener) throws Exception {
+        Signature currentSigner = requireTrustedInstalledSigner(ctx);
+        if (!release.updateAvailable || release.sizeBytes <= 0 || release.sizeBytes > MAX_APK_BYTES
+                || release.expectedSha256 == null || !release.expectedSha256.matches("[0-9a-f]{64}")) {
+            throw new SecurityException("The release is missing valid update metadata.");
         }
-        File outFile = new File(updatesDir, "forge-sentinel-update.apk");
-
-        HttpURLConnection conn = (HttpURLConnection) new URL(release.downloadUrl).openConnection();
-        conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(60000);
-        conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/" + normalizeVersion(currentVersion));
-        if (!getToken(ctx).isEmpty()) {
-            conn.setRequestProperty("Accept", "application/octet-stream");
-            applyAuth(ctx, conn);
-        }
-
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            conn.disconnect();
-            throw new IllegalStateException("Download failed with HTTP " + code);
-        }
-
-        long total = conn.getContentLengthLong();
-        if (total <= 0) total = release.sizeBytes;
-
-        MessageDigest sha = MessageDigest.getInstance("SHA-256");
-        long downloaded = 0L;
-        byte[] buf = new byte[16384];
-
-        try (InputStream in = conn.getInputStream();
-             FileOutputStream out = new FileOutputStream(outFile, false)) {
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                out.write(buf, 0, read);
-                sha.update(buf, 0, read);
-                downloaded += read;
-                int pct = total > 0 ? (int) Math.min(100, Math.round(100.0 * downloaded / total)) : 0;
-                listener.onProgress(pct, downloaded, total);
+        File updates = new File(ctx.getCacheDir(), "updates");
+        if (!updates.isDirectory() && !updates.mkdirs() && !updates.isDirectory())
+            throw new IllegalStateException("Could not create the updates cache.");
+        File stage = File.createTempFile("update-", ".part", updates);
+        try {
+            URL url = new URL(release.downloadUrl);
+            HttpURLConnection connection = connectAsset(ctx, url, currentVersion);
+            MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            long size = 0;
+            try (InputStream in = connection.getInputStream();
+                 FileOutputStream out = new FileOutputStream(stage)) {
+                byte[] buf = new byte[32768];
+                int count;
+                while ((count = in.read(buf)) != -1) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                    size += count;
+                    if (size > release.sizeBytes) throw new SecurityException("APK exceeds the declared size.");
+                    out.write(buf, 0, count);
+                    sha.update(buf, 0, count);
+                    listener.onProgress((int) (100 * size / release.sizeBytes), size, release.sizeBytes);
+                }
+            } finally {
+                connection.disconnect();
             }
-            out.flush();
+            if (size != release.sizeBytes || !release.expectedSha256.equals(toHex(sha.digest())))
+                throw new SecurityException("APK size or SHA-256 verification failed.");
+
+            PackageManager manager = ctx.getPackageManager();
+            PackageInfo installed = manager.getPackageInfo(ctx.getPackageName(), 0);
+            PackageInfo candidate = manager.getPackageArchiveInfo(stage.getAbsolutePath(),
+                    PackageManager.GET_SIGNING_CERTIFICATES);
+            if (candidate == null || !ctx.getPackageName().equals(candidate.packageName)
+                    || candidate.getLongVersionCode() <= installed.getLongVersionCode()
+                    || !release.version.equals(candidate.versionName)
+                    || !currentSigner.equals(currentSigner(candidate))) {
+                throw new SecurityException("APK package, version, or signing certificate did not match.");
+            }
+            File verified = new File(updates, "verified-" + stage.getName() + ".apk");
+            if (!stage.renameTo(verified)) throw new IllegalStateException("Could not stage the verified APK.");
+            return ApkFileProvider.uriForUpdateApk(ctx.getPackageName(), verified.getName());
         } finally {
-            conn.disconnect();
+            stage.delete();
         }
+    }
 
-        if (release.expectedSha256 != null && !release.expectedSha256.isEmpty()) {
-            String actual = toHex(sha.digest());
-            if (!release.expectedSha256.equalsIgnoreCase(actual)) {
-                outFile.delete();
-                throw new SecurityException("SHA-256 verification failed for downloaded APK.");
+    private static Signature requireTrustedInstalledSigner(Context ctx) throws Exception {
+        PackageInfo self = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),
+                PackageManager.GET_SIGNING_CERTIFICATES);
+        Signature signer = currentSigner(self);
+        if (signer == null || EXPOSED_DEBUG_CERT.equals(
+                toHex(MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())))) {
+            throw new SecurityException("This installation needs a trusted signed build before it can use in-app updates.");
+        }
+        return signer;
+    }
+
+    private static Signature currentSigner(PackageInfo app) {
+        if (app.signingInfo == null) return null;
+        Signature[] signers = app.signingInfo.getApkContentsSigners();
+        return signers != null && signers.length == 1 ? signers[0] : null;
+    }
+
+    private static HttpURLConnection connectAsset(Context ctx, URL initial, String version) throws Exception {
+        URL url = initial;
+        for (int hop = 0; hop < 6; hop++) {
+            URI uri = url.toURI();
+            String host = uri.getHost();
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null
+                    || (uri.getPort() != -1 && uri.getPort() != 443)
+                    || !("api.github.com".equals(host) || "github.com".equals(host)
+                    || "release-assets.githubusercontent.com".equals(host)
+                    || "objects.githubusercontent.com".equals(host))) {
+                throw new SecurityException("APK download left the supported GitHub HTTPS hosts.");
+            }
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+            boolean keep = false;
+            try {
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(60000);
+                connection.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/" + normalizeVersion(version));
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (hop == 0 && "api.github.com".equals(host)) {
+                    connection.setRequestProperty("Accept", "application/octet-stream");
+                    applyAuth(ctx, connection);
+                }
+                int status = connection.getResponseCode();
+                if (status == 200) {
+                    keep = true;
+                    return connection;
+                }
+                if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
+                    throw new IllegalStateException("APK download returned HTTP " + status + ".");
+                String redirect = connection.getHeaderField("Location");
+                if (redirect == null) throw new IllegalStateException("APK redirect had no destination.");
+                url = uri.resolve(redirect).toURL();
+            } finally {
+                if (!keep) connection.disconnect();
             }
         }
-
-        return ApkFileProvider.uriForUpdateApk(ctx.getPackageName(), outFile.getName());
+        throw new IllegalStateException("Too many APK download redirects.");
     }
 
     static boolean canInstallPackages(Context ctx) {
