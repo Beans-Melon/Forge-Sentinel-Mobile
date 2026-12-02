@@ -78,6 +78,7 @@ final class NativeTorrentEngine {
     private final SessionManager sessionManager = new SessionManager();
     private final Map<String, TorrentHandle> handles = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, String> lastErrors = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, Boolean> pausedMap = Collections.synchronizedMap(new LinkedHashMap<>());
     private Context appContext;
     private boolean started = false;
 
@@ -99,10 +100,6 @@ final class NativeTorrentEngine {
         SettingsPack sp = new SettingsPack();
         sp.connectionsLimit(200);
         sp.activeDownloads(8);
-        sp.enableDht(true);
-        sp.enableLsd(true);
-        sp.enableUpnp(true);
-        sp.enableNatpmp(true);
 
         sessionManager.addListener(new AlertListener() {
             @Override
@@ -172,6 +169,7 @@ final class NativeTorrentEngine {
         TorrentHandle th = handles.get(infoHash);
         if (th != null && th.isValid()) {
             th.pause();
+            pausedMap.put(infoHash, true);
         }
     }
 
@@ -179,15 +177,17 @@ final class NativeTorrentEngine {
         TorrentHandle th = handles.get(infoHash);
         if (th != null && th.isValid()) {
             th.resume();
+            pausedMap.put(infoHash, false);
         }
     }
 
     synchronized void remove(String infoHash, boolean deleteFiles) {
         TorrentHandle th = handles.remove(infoHash);
         lastErrors.remove(infoHash);
+        pausedMap.remove(infoHash);
         String name = null;
         if (th != null && th.isValid()) {
-            name = th.name();
+            name = th.status().name();
             sessionManager.remove(th);
         }
         if (deleteFiles && appContext != null && name != null && !name.isEmpty()) {
@@ -214,10 +214,10 @@ final class NativeTorrentEngine {
             if (th == null || !th.isValid()) continue;
             String hash = th.infoHash().toHex();
             TorrentStatus st = th.status();
-            String name = th.name();
+            String name = st.name();
             if (name == null || name.isEmpty()) name = hash;
 
-            boolean paused = st.flags().and_(TorrentFlags.PAUSED).nonZero();
+            boolean paused = Boolean.TRUE.equals(pausedMap.get(hash));
             boolean finished = st.isFinished() || st.isSeeding() || st.progress() >= 0.9999f;
             String stateLabel = mapState(st.state(), paused, finished);
             File media = findLargestPlayableFile(th);
