@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -125,30 +126,30 @@ final class UiTheme {
 
     static LinearLayout card(Context ctx) {
         LinearLayout c = vertical(ctx);
-        c.setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14));
-        c.setBackground(outlinedRounded(CARD, BORDER, 16, ctx));
+        c.setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11));
+        c.setBackground(outlinedRounded(CARD, BORDER, 12, ctx));
         return c;
     }
 
     /** Tier 1: High-emphasis primary CTA button. */
     static Button primaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, ORANGE, Color.WHITE, 15, true, action);
-        b.setBackground(rounded(ORANGE, 12, ctx));
+        Button b = styledButton(ctx, title, ORANGE, Color.WHITE, 14, true, action);
+        b.setBackground(rounded(ORANGE, 10, ctx));
         return b;
     }
 
     /** Tier 2: Outlined secondary action button. */
     static Button secondaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 14, false, action);
-        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 12, ctx));
+        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 13, false, action);
+        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 10, ctx));
         return b;
     }
 
     /** Tier 3: Compact pill button for 2-up grids and toolbars. */
     static Button compactButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 13, false, action);
-        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 10, ctx));
-        b.setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9));
+        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 12, false, action);
+        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 8, ctx));
+        b.setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7));
         return b;
     }
 
@@ -167,5 +168,18 @@ final class UiTheme {
             b.setOnClickListener(v -> action.run());
         }
         return b;
+    }
+
+    static ImageView brandIcon(Context ctx, int sizeDp) {
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(R.drawable.fs_icon);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setBackgroundColor(BG);
+        int sz = dp(ctx, sizeDp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.leftMargin = dp(ctx, 8);
+        lp.rightMargin = dp(ctx, 4);
+        iv.setLayoutParams(lp);
+        return iv;
     }
 }

@@ -87,6 +87,7 @@ public class FileManagerActivity extends Activity {
         LinearLayout topBar = UiTheme.horizontal(this);
         Button backBtn = UiTheme.compactButton(this, "← Back", this::finish);
         topBar.addView(backBtn);
+        topBar.addView(UiTheme.brandIcon(this, 26));
 
         TextView title = UiTheme.text(this, "  File Manager", 18, UiTheme.TEXT_PRIMARY, true);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);

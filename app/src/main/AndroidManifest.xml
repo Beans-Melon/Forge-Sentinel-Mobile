@@ -28,9 +28,10 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/fs_icon"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="Forge Sentinel Mobile"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.ForgeSentinel">
         <activity
             android:name=".MainActivity"
             android:exported="true">

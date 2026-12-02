@@ -118,7 +118,9 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
         @Override
         public void run() {
             updateProgress();
-            handler.postDelayed(this, 400);
+            if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
+                handler.postDelayed(this, 1000);
+            }
         }
     };
 
@@ -143,7 +145,6 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         buildUi();
         handleIncomingIntent(getIntent());
@@ -174,6 +175,7 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
                 UiTheme.dp(this, 46), UiTheme.dp(this, 36));
         backLp.rightMargin = UiTheme.dp(this, 8);
         headerRow.addView(backBtn, backLp);
+        headerRow.addView(UiTheme.brandIcon(this, 26));
 
         LinearLayout titleCol = UiTheme.vertical(this);
         TextView brand = UiTheme.text(this, "FS MEDIA PLAYER", 12, UiTheme.ORANGE, true);
@@ -646,10 +648,13 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
         }
         if (mediaPlayer.isPlaying()) {
             mediaPlayer.pause();
+            handler.removeCallbacks(progressTicker);
             playPauseBtn.setText("Play");
             updateBadge("PAUSED", UiTheme.AMBER);
         } else {
             mediaPlayer.start();
+            handler.removeCallbacks(progressTicker);
+            handler.post(progressTicker);
             playPauseBtn.setText("Pause");
             updateBadge("PLAYING", UiTheme.GREEN);
         }

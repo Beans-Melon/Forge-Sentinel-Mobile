@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import java.util.Locale;
 
@@ -24,7 +25,8 @@ public class SentinelService extends Service {
     static final String ACTION_STOP = "com.codelinecore.forgesentinel.ACTION_STOP_MONITOR";
     private static final String CHANNEL_ID = "fs_bg_monitor";
     private static final int NOTIF_ID = 1001;
-    private static final long BG_POLL_MS = 15000L;
+    private static final long BG_POLL_MS = 60000L;
+    private static final long BG_IDLE_SCREEN_OFF_MS = 120000L;
     private static final String PREFS = "fs_bg_service";
 
     static volatile boolean running = false;
@@ -34,8 +36,13 @@ public class SentinelService extends Service {
         @Override
         public void run() {
             if (running) {
-                updateNotification();
-                handler.postDelayed(this, BG_POLL_MS);
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                boolean interactive = pm == null || pm.isInteractive();
+                if (interactive) {
+                    updateNotification();
+                }
+                long delay = interactive ? BG_POLL_MS : BG_IDLE_SCREEN_OFF_MS;
+                handler.postDelayed(this, delay);
             }
         }
     };

@@ -98,8 +98,13 @@ final class NativeTorrentEngine {
         if (started) return;
 
         SettingsPack sp = new SettingsPack();
-        sp.connectionsLimit(200);
-        sp.activeDownloads(8);
+        android.os.PowerManager pm = appContext != null
+                ? (android.os.PowerManager) appContext.getSystemService(Context.POWER_SERVICE)
+                : null;
+        boolean powerSave = pm != null && pm.isPowerSaveMode();
+        sp.connectionsLimit(powerSave ? 48 : 120);
+        sp.activeDownloads(powerSave ? 3 : 6);
+        sp.uploadRateLimit(128 * 1024);
 
         sessionManager.addListener(new AlertListener() {
             @Override
@@ -121,8 +126,12 @@ final class NativeTorrentEngine {
                 } else if (alert.type() == AlertType.TORRENT_FINISHED) {
                     TorrentHandle th = ((TorrentFinishedAlert) alert).handle();
                     if (th != null && th.isValid()) {
-                        handles.put(th.infoHash().toHex(), th);
+                        String hash = th.infoHash().toHex();
+                        handles.put(hash, th);
                         scanFinishedFiles(th);
+                        // Stop background seeding automatically to preserve mobile battery
+                        th.pause();
+                        pausedMap.put(hash, true);
                     }
                 } else if (alert.type() == AlertType.TORRENT_ERROR) {
                     TorrentErrorAlert err = (TorrentErrorAlert) alert;

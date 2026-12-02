@@ -67,7 +67,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class MainActivity extends Activity {
     private String appVersion = "v0.21";
-    private static final long POLL_INTERVAL_MS = 2000L;
+    private static final long POLL_INTERVAL_MS = 5000L;
     private static final int REQ_BATCH_UNINSTALL = 4201;
     private static final int REQ_PICK_CLOUD_TREE = 4202;
     private static final int REQ_BACKUP_PERMISSIONS = 4203;
@@ -189,7 +189,9 @@ public class MainActivity extends Activity {
         public void run() {
             if (active) {
                 refresh();
-                handler.postDelayed(this, POLL_INTERVAL_MS);
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                long delay = (pm != null && pm.isPowerSaveMode()) ? (POLL_INTERVAL_MS * 2) : POLL_INTERVAL_MS;
+                handler.postDelayed(this, delay);
             }
         }
     };
@@ -281,23 +283,31 @@ public class MainActivity extends Activity {
     }
 
     private void buildHeader(LinearLayout root) {
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.fs_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                UiTheme.dp(this, 150)
-        );
-        root.addView(logo, lp);
+        LinearLayout hdr = UiTheme.horizontal(this);
+        hdr.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
-        UiTheme.add(this, root,
-                UiTheme.text(this, "MOBILE EDITION  •  " + appVersion, 12, UiTheme.TEXT_MUTED, true),
-                12);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.fs_icon);
+        icon.setBackgroundColor(UiTheme.BG);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(UiTheme.dp(this, 34), UiTheme.dp(this, 34));
+        iconLp.rightMargin = UiTheme.dp(this, 10);
+        hdr.addView(icon, iconLp);
+
+        LinearLayout titleCol = UiTheme.vertical(this);
+        titleCol.addView(UiTheme.text(this, "FORGE SENTINEL", 15, UiTheme.TEXT_PRIMARY, true));
+        titleCol.addView(UiTheme.text(this, "MOBILE CONSOLE  ·  " + appVersion.toUpperCase(Locale.US), 10, UiTheme.TEXT_MUTED, true));
+        hdr.addView(titleCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button dlBtn = UiTheme.compactButton(this, "Downloads", () -> startActivity(new Intent(this, DownloadManagerActivity.class)));
+        hdr.addView(dlBtn);
+
+        UiTheme.add(this, root, hdr, 10);
     }
 
     private void buildTabBar(LinearLayout root) {
         LinearLayout container = UiTheme.vertical(this);
-        container.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
+        container.setBackground(UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 12, this));
         int p = UiTheme.dp(this, 4);
         container.setPadding(p, p, p, p);
 
@@ -318,16 +328,18 @@ public class MainActivity extends Activity {
         row2.addView(tabSecurityBtn, tabParams());
         row2.addView(tabHardwareBtn, tabParams());
 
-        UiTheme.add(this, container, row1, 4);
+        UiTheme.add(this, container, row1, 3);
         UiTheme.add(this, container, row2, 0);
-        UiTheme.add(this, root, container, 14);
+        UiTheme.add(this, root, container, 10);
     }
 
     private Button createTabButton(String label, Runnable onClick) {
         Button b = new Button(this);
         b.setAllCaps(false);
         b.setText(label);
-        b.setTextSize(12);
+        b.setTextSize(11);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setStateListAnimator(null);
         b.setPadding(0, UiTheme.dp(this, 6), 0, UiTheme.dp(this, 6));
         b.setOnClickListener(v -> onClick.run());
         return b;
@@ -367,32 +379,43 @@ public class MainActivity extends Activity {
 
     private void styleTabButton(Button b, boolean selected) {
         b.setTextColor(selected ? Color.WHITE : UiTheme.TEXT_MUTED);
-        b.setBackgroundTintList(ColorStateList.valueOf(selected ? UiTheme.ORANGE : UiTheme.CARD));
+        b.setBackground(selected
+                ? UiTheme.rounded(UiTheme.ORANGE, 8, this)
+                : UiTheme.rounded(Color.TRANSPARENT, 8, this));
     }
 
     private void buildOverviewPane(LinearLayout pane) {
-        UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Device overview"), 8);
-        UiTheme.add(this, pane, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
-                UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 8);
-        UiTheme.add(this, pane, UiTheme.row2(this,
-                UiTheme.secondaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)),
-                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog)), 12);
-
+        // 2x2 Compact Telemetry Grid (all vital metrics visible above the fold)
         memBar = UiTheme.meter(this);
         memBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
-        memValue = addMetricCard(pane, "MEMORY", memBadge, memBar);
+        LinearLayout memTile = createMetricTile("MEMORY", memBadge, memBar);
+        memValue = (TextView) memTile.getTag();
 
         storageBar = UiTheme.meter(this);
         storageBadge = UiTheme.badge(this, "OK", UiTheme.GREEN);
-        storageValue = addMetricCard(pane, "INTERNAL STORAGE", storageBadge, storageBar);
+        LinearLayout storageTile = createMetricTile("STORAGE", storageBadge, storageBar);
+        storageValue = (TextView) storageTile.getTag();
+
+        UiTheme.add(this, pane, UiTheme.row2(this, memTile, storageTile), 8);
 
         batteryBar = UiTheme.meter(this);
         batteryBadge = UiTheme.badge(this, "GOOD", UiTheme.GREEN);
-        batteryValue = addMetricCard(pane, "BATTERY", batteryBadge, batteryBar);
+        LinearLayout batteryTile = createMetricTile("BATTERY", batteryBadge, batteryBar);
+        batteryValue = (TextView) batteryTile.getTag();
 
         thermalBadge = UiTheme.badge(this, "NORMAL", UiTheme.GREEN);
-        thermalValue = addMetricCard(pane, "BATTERY TEMPERATURE", thermalBadge, null);
+        LinearLayout thermalTile = createMetricTile("THERMAL", thermalBadge, null);
+        thermalValue = (TextView) thermalTile.getTag();
+
+        UiTheme.add(this, pane, UiTheme.row2(this, batteryTile, thermalTile), 10);
+
+        // Quick-Launch Console Dock
+        UiTheme.add(this, pane, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
+                UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 6);
+        UiTheme.add(this, pane, UiTheme.row2(this,
+                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog),
+                UiTheme.secondaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY))), 10);
 
         LinearLayout updateCard = UiTheme.card(this);
         LinearLayout updateHeader = UiTheme.horizontal(this);
@@ -453,23 +476,24 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, quickCard, 6);
     }
 
-    private TextView addMetricCard(LinearLayout parent, String label, TextView badge, ProgressBar bar) {
+    private LinearLayout createMetricTile(String label, TextView badge, ProgressBar bar) {
         LinearLayout card = UiTheme.card(this);
 
         LinearLayout header = UiTheme.horizontal(this);
-        TextView title = UiTheme.text(this, label, 12, UiTheme.TEXT_MUTED, true);
+        TextView title = UiTheme.text(this, label, 10, UiTheme.TEXT_MUTED, true);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         header.addView(title, titleLp);
         header.addView(badge);
 
-        UiTheme.add(this, card, header, 6);
-        TextView value = UiTheme.text(this, "Reading…", 22, UiTheme.ORANGE, true);
+        UiTheme.add(this, card, header, 4);
+        TextView value = UiTheme.text(this, "—", 14, UiTheme.ORANGE, true);
+        value.setMaxLines(2);
         UiTheme.add(this, card, value, bar != null ? 6 : 0);
         if (bar != null) {
             UiTheme.add(this, card, bar, 0);
         }
-        UiTheme.add(this, parent, card, 10);
-        return value;
+        card.setTag(value);
+        return card;
     }
 
     private void buildOptimizePane(LinearLayout pane) {

@@ -111,7 +111,8 @@ public class DownloadManagerActivity extends Activity {
         // Top Bar
         LinearLayout topBar = UiTheme.horizontal(this);
         topBar.addView(UiTheme.compactButton(this, "← Back", this::finish));
-        TextView title = UiTheme.text(this, "  Download Manager", 18, UiTheme.TEXT_PRIMARY, true);
+        topBar.addView(UiTheme.brandIcon(this, 26));
+        TextView title = UiTheme.text(this, " Download Manager", 18, UiTheme.TEXT_PRIMARY, true);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         topBar.addView(title, tLp);
         topBar.addView(UiTheme.badge(this, "32-SEG", UiTheme.ORANGE));

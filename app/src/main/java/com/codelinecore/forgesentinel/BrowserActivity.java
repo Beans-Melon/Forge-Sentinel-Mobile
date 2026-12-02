@@ -93,6 +93,9 @@ public class BrowserActivity extends Activity {
         HorizontalScrollView navScroll = new HorizontalScrollView(this);
         navScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout navRow = UiTheme.horizontal(this);
+        android.widget.ImageView fsLogo = UiTheme.brandIcon(this, 24);
+        fsLogo.setOnClickListener(v -> loadFsHome());
+        navRow.addView(fsLogo);
 
         Button closeBtn = UiTheme.compactButton(this, "✕", this::finish);
         Button homeBtn = UiTheme.compactButton(this, "🏠", this::loadFsHome);
@@ -600,6 +603,24 @@ public class BrowserActivity extends Activity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) {
+            webView.onPause();
+            webView.pauseTimers();
+        }
+        super.onPause();
     }
 
     @Override
