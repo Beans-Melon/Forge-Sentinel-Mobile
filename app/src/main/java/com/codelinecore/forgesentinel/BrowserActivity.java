@@ -50,11 +50,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class BrowserActivity extends Activity {
     static final String EXTRA_OPEN_URL = "open_url";
     private static final String HOME_URL = "https://duckduckgo.com";
-    private static final int REQ_SAVE_BROWSER_DOWNLOAD = 5101;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final ExecutorService dlExecutor = Executors.newSingleThreadExecutor();
-    private final AtomicBoolean dlCancel = new AtomicBoolean(false);
     private final Set<String> detectedMediaUrls = new LinkedHashSet<>();
 
     private EditText urlInput;
@@ -65,15 +62,7 @@ public class BrowserActivity extends Activity {
     private Button privateBtn;
     private Button mediaBtn;
 
-    private LinearLayout downloadPanel;
-    private SegmentProgressView downloadSegments;
-    private TextView downloadStatus;
-    private Button downloadCancelBtn;
-
-    private String pendingDownloadUrl;
-    private String pendingDownloadName = "download.bin";
     private String allowedHost = "duckduckgo.com";
-    private boolean downloading;
     private boolean shieldEnabled = true;
     private boolean redirectGuardEnabled = true;
     private boolean privateMode = false;
@@ -302,21 +291,6 @@ public class BrowserActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         root.addView(webView, wvLp);
 
-        // Docked 32-Segment Download Bar at Bottom
-        downloadPanel = UiTheme.card(this);
-        downloadPanel.setVisibility(View.GONE);
-        UiTheme.add(this, downloadPanel, UiTheme.text(this, "32-SEGMENT ACCELERATED DOWNLOAD", 11, UiTheme.ORANGE, true), 4);
-        downloadSegments = new SegmentProgressView(this);
-        UiTheme.add(this, downloadPanel, downloadSegments, 6);
-        downloadStatus = UiTheme.text(this, "Preparing 32 segments…", 12, UiTheme.TEXT_PRIMARY, false);
-        UiTheme.add(this, downloadPanel, downloadStatus, 6);
-        downloadCancelBtn = UiTheme.compactButton(this, "Cancel download", () -> dlCancel.set(true));
-        UiTheme.add(this, downloadPanel, downloadCancelBtn, 0);
-        LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dpLp.topMargin = UiTheme.dp(this, 6);
-        root.addView(downloadPanel, dpLp);
-
         setContentView(root);
         String initialUrl = getIntent() != null ? getIntent().getStringExtra(EXTRA_OPEN_URL) : null;
         webView.loadUrl(initialUrl != null && !initialUrl.trim().isEmpty() ? initialUrl.trim() : HOME_URL);
@@ -475,74 +449,6 @@ public class BrowserActivity extends Activity {
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SAVE_BROWSER_DOWNLOAD && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            start32SegmentDownload(pendingDownloadUrl, pendingDownloadName, data.getData());
-        }
-    }
-
-    private void start32SegmentDownload(String url, String fileName, Uri outputUri) {
-        downloading = true;
-        dlCancel.set(false);
-        downloadPanel.setVisibility(View.VISIBLE);
-        downloadSegments.reset();
-        downloadCancelBtn.setVisibility(View.VISIBLE);
-        downloadStatus.setText("Connecting 32 segments…");
-
-        dlExecutor.execute(() -> SegmentedDownloader.download(this, url, outputUri, dlCancel,
-                new SegmentedDownloader.Listener() {
-                    @Override
-                    public void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec) {
-                        handler.post(() -> {
-                            downloadSegments.updateSegments(segProgress, segStates);
-                            String totalStr = totalBytes > 0 ? (" / " + MobileTools.formatSize(totalBytes)) : "";
-                            downloadStatus.setText(MobileTools.formatSize(downloadedBytes) + totalStr
-                                    + " · " + MobileTools.formatSize((long) speedBytesPerSec) + "/s");
-                        });
-                    }
-
-                    @Override
-                    public void onFinished(String summary, boolean success) {
-                        DownloadHistory.add(BrowserActivity.this, fileName, url, summary, success);
-                        handler.post(() -> {
-                            downloading = false;
-                            downloadCancelBtn.setVisibility(View.GONE);
-                            downloadStatus.setText(summary);
-                            Toast.makeText(BrowserActivity.this, summary, Toast.LENGTH_LONG).show();
-                            if (success && fileName.toLowerCase(java.util.Locale.US).endsWith(".torrent")) {
-                                showTorrentReadyDialog(outputUri);
-                            }
-                        });
-                    }
-                }));
-    }
-
-    private void showTorrentReadyDialog(Uri torrentUri) {
-        try {
-            TorrentHelper.TorrentInfo info = TorrentHelper.parseTorrent(this, torrentUri);
-            String msg = "Name: " + info.name
-                    + "\nSize: " + MobileTools.formatSize(info.totalBytes)
-                    + "\nFiles: " + info.fileCount
-                    + "\nInfo-Hash: " + info.infoHashHex;
-            new AlertDialog.Builder(this)
-                    .setTitle("Torrent Ready")
-                    .setMessage(msg)
-                    .setPositiveButton("Open in Torrent App", (d, w) -> {
-                        if (!TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
-                            Toast.makeText(this, "No torrent client app installed. Magnet link copied!", Toast.LENGTH_LONG).show();
-                            copyText("Magnet Link", info.magnetUri);
-                        }
-                    })
-                    .setNeutralButton("Copy Magnet", (d, w) -> copyText("Magnet Link", info.magnetUri))
-                    .setNegativeButton("Close", null)
-                    .show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Saved .torrent file", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -553,11 +459,13 @@ public class BrowserActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        dlCancel.set(true);
+        handler.removeCallbacksAndMessages(null);
         if (privateMode) {
             wipeBrowsingData();
         }
         if (webView != null) {
+            webView.stopLoading();
+            webView.removeAllViews();
             webView.destroy();
         }
         super.onDestroy();

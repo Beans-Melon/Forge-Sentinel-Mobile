@@ -38,6 +38,8 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Full-screen File Manager for Forge Sentinel Mobile with quick-jump shortcuts,
@@ -45,6 +47,7 @@ import java.util.Locale;
  * SHA-256/MD5 hashing, text editor, and PDF export.
  */
 public class FileManagerActivity extends Activity {
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private File currentDir;
     private String searchQuery = "";
     private boolean sortBySize = false;
@@ -489,25 +492,37 @@ public class FileManagerActivity extends Activity {
     }
 
     private void computeHash(File file) {
-        try {
-            MobileTools.FileHashes h = MobileTools.computeFileHashes(this, Uri.fromFile(file));
-            String msg = "File: " + h.fileName + "\nSize: " + MobileTools.formatSize(h.sizeBytes)
-                    + "\n\nSHA-256:\n" + h.sha256 + "\n\nMD5:\n" + h.md5;
-            new AlertDialog.Builder(this)
-                    .setTitle("File Checksums")
-                    .setMessage(msg)
-                    .setPositiveButton("Close", null)
-                    .setNeutralButton("Copy SHA-256", (d, w) -> {
-                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("SHA-256", h.sha256));
-                            Toast.makeText(this, "SHA-256 copied", Toast.LENGTH_SHORT).show();
-                        }
-                    })
-                    .show();
-        } catch (Exception e) {
-            Toast.makeText(this, "Hash failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+        Toast.makeText(this, "Computing SHA-256 & MD5…", Toast.LENGTH_SHORT).show();
+        bgExecutor.execute(() -> {
+            try {
+                MobileTools.FileHashes h = MobileTools.computeFileHashes(this, Uri.fromFile(file));
+                String msg = "File: " + h.fileName + "\nSize: " + MobileTools.formatSize(h.sizeBytes)
+                        + "\n\nSHA-256:\n" + h.sha256 + "\n\nMD5:\n" + h.md5;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle("File Checksums")
+                            .setMessage(msg)
+                            .setPositiveButton("Close", null)
+                            .setNeutralButton("Copy SHA-256", (d, w) -> {
+                                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                                if (cm != null) {
+                                    cm.setPrimaryClip(ClipData.newPlainText("SHA-256", h.sha256));
+                                    Toast.makeText(this, "SHA-256 copied", Toast.LENGTH_SHORT).show();
+                                }
+                            })
+                            .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Hash failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        bgExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     private String readTextSafe(File f) {

@@ -443,4 +443,12 @@ public class DownloadManagerActivity extends Activity {
             Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
         }
     }
+
+    @Override
+    protected void onDestroy() {
+        cancelFlag.set(true);
+        handler.removeCallbacksAndMessages(null);
+        executor.shutdownNow();
+        super.onDestroy();
+    }
 }

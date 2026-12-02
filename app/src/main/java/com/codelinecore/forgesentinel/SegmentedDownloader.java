@@ -71,75 +71,78 @@ final class SegmentedDownloader {
 
             long chunkSize = totalBytes / SEGMENTS;
             ExecutorService pool = Executors.newFixedThreadPool(POOL_SIZE);
-            List<Future<?>> futures = new ArrayList<>();
+            try {
+                List<Future<?>> futures = new ArrayList<>();
 
-            for (int i = 0; i < SEGMENTS; i++) {
-                final int idx = i;
-                final long start = i * chunkSize;
-                final long end = (i == SEGMENTS - 1) ? (totalBytes - 1) : ((i + 1) * chunkSize - 1);
-                final long segLen = (end - start) + 1;
+                for (int i = 0; i < SEGMENTS; i++) {
+                    final int idx = i;
+                    final long start = i * chunkSize;
+                    final long end = (i == SEGMENTS - 1) ? (totalBytes - 1) : ((i + 1) * chunkSize - 1);
+                    final long segLen = (end - start) + 1;
 
-                futures.add(pool.submit(() -> {
-                    if (cancelFlag.get()) return;
-                    segStates[idx] = SegmentProgressView.STATE_ACTIVE;
-                    try {
-                        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                        conn.setInstanceFollowRedirects(true);
-                        conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(30000);
-                        conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.20");
-                        conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
+                    futures.add(pool.submit(() -> {
+                        if (cancelFlag.get()) return;
+                        segStates[idx] = SegmentProgressView.STATE_ACTIVE;
+                        try {
+                            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                            conn.setInstanceFollowRedirects(true);
+                            conn.setConnectTimeout(15000);
+                            conn.setReadTimeout(30000);
+                            conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.30");
+                            conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
 
-                        int c = conn.getResponseCode();
-                        if (c != 206 && c != 200) {
-                            conn.disconnect();
-                            segStates[idx] = SegmentProgressView.STATE_ERROR;
-                            return;
-                        }
-
-                        long segRead = 0L;
-                        byte[] buf = new byte[16384];
-                        try (InputStream in = conn.getInputStream();
-                             RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
-                            raf.seek(start);
-                            int r;
-                            while (!cancelFlag.get() && (r = in.read(buf)) != -1) {
-                                int toWrite = (int) Math.min(r, segLen - segRead);
-                                if (toWrite <= 0) break;
-                                raf.write(buf, 0, toWrite);
-                                segRead += toWrite;
-                                segProgress[idx] = (float) segRead / segLen;
-                                totalDownloaded.addAndGet(toWrite);
+                            int c = conn.getResponseCode();
+                            if (c != 206 && c != 200) {
+                                conn.disconnect();
+                                segStates[idx] = SegmentProgressView.STATE_ERROR;
+                                return;
                             }
-                        } finally {
-                            conn.disconnect();
-                        }
-                        if (!cancelFlag.get() && segRead >= segLen) {
-                            segProgress[idx] = 1f;
-                            segStates[idx] = SegmentProgressView.STATE_DONE;
-                        }
-                    } catch (Exception e) {
-                        segStates[idx] = SegmentProgressView.STATE_ERROR;
-                    }
-                }));
-            }
 
-            // Progress ticker while 32 segments run
-            while (true) {
-                boolean allDone = true;
-                for (Future<?> f : futures) {
-                    if (!f.isDone()) {
-                        allDone = false;
-                        break;
-                    }
+                            long segRead = 0L;
+                            byte[] buf = new byte[16384];
+                            try (InputStream in = conn.getInputStream();
+                                 RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
+                                raf.seek(start);
+                                int r;
+                                while (!cancelFlag.get() && (r = in.read(buf)) != -1) {
+                                    int toWrite = (int) Math.min(r, segLen - segRead);
+                                    if (toWrite <= 0) break;
+                                    raf.write(buf, 0, toWrite);
+                                    segRead += toWrite;
+                                    segProgress[idx] = (float) segRead / segLen;
+                                    totalDownloaded.addAndGet(toWrite);
+                                }
+                            } finally {
+                                conn.disconnect();
+                            }
+                            if (!cancelFlag.get() && segRead >= segLen) {
+                                segProgress[idx] = 1f;
+                                segStates[idx] = SegmentProgressView.STATE_DONE;
+                            }
+                        } catch (Exception e) {
+                            segStates[idx] = SegmentProgressView.STATE_ERROR;
+                        }
+                    }));
                 }
-                long dl = totalDownloaded.get();
-                double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startTimeMs) / 1000.0);
-                listener.onProgress(segProgress.clone(), segStates.clone(), dl, totalBytes, dl / elapsedSec);
-                if (allDone || cancelFlag.get()) break;
-                Thread.sleep(120);
+
+                // Progress ticker while 32 segments run
+                while (true) {
+                    boolean allDone = true;
+                    for (Future<?> f : futures) {
+                        if (!f.isDone()) {
+                            allDone = false;
+                            break;
+                        }
+                    }
+                    long dl = totalDownloaded.get();
+                    double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startTimeMs) / 1000.0);
+                    listener.onProgress(segProgress.clone(), segStates.clone(), dl, totalBytes, dl / elapsedSec);
+                    if (allDone || cancelFlag.get()) break;
+                    Thread.sleep(120);
+                }
+            } finally {
+                pool.shutdownNow();
             }
-            pool.shutdownNow();
 
             if (cancelFlag.get()) {
                 listener.onFinished("Download cancelled.", false);

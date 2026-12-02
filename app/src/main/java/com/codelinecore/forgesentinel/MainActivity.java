@@ -360,6 +360,8 @@ public class MainActivity extends Activity {
             scanAppsAndRender();
         } else if (tab == Tab.TOOLS) {
             refreshToolsNetwork();
+        } else if (tab == Tab.SECURITY || tab == Tab.HARDWARE) {
+            refresh();
         }
     }
 
@@ -837,59 +839,63 @@ public class MainActivity extends Activity {
                     s.lowMemory ? "LOW MEM" : (s.memSeverity == DiagnosticSnapshot.Severity.OK ? "GOOD" : "HIGH"));
         }
 
-        // Security
-        int passCount = 0;
-        int warnCount = 0;
-        for (SecurityAuditor.AuditCheck c : s.securityChecks) {
-            if (c.status == SecurityAuditor.Status.PASS) passCount++;
-            if (c.status == SecurityAuditor.Status.WARN) warnCount++;
+        // Security (only rebuild view hierarchy when Security tab is visible or unpopulated)
+        if (currentTab == Tab.SECURITY || securityChecksContainer.getChildCount() == 0) {
+            int passCount = 0;
+            int warnCount = 0;
+            for (SecurityAuditor.AuditCheck c : s.securityChecks) {
+                if (c.status == SecurityAuditor.Status.PASS) passCount++;
+                if (c.status == SecurityAuditor.Status.WARN) warnCount++;
+            }
+            securitySummaryTitle.setText(warnCount == 0 ? "No warnings detected" : warnCount + " item(s) to review");
+            securitySummaryDetail.setText(passCount + " passed · " + warnCount + " warning(s) · " + s.securityChecks.size() + " total checks");
+            UiTheme.updateBadge(this, securitySummaryBadge,
+                    warnCount == 0 ? "GOOD" : "REVIEW",
+                    warnCount == 0 ? UiTheme.GREEN : UiTheme.AMBER);
+
+            securityChecksContainer.removeAllViews();
+            for (SecurityAuditor.AuditCheck c : s.securityChecks) {
+                LinearLayout card = UiTheme.card(this);
+                LinearLayout row = UiTheme.horizontal(this);
+                TextView title = UiTheme.text(this, c.title, 15, UiTheme.TEXT_PRIMARY, true);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                row.addView(title, lp);
+
+                int badgeColor = c.status == SecurityAuditor.Status.PASS ? UiTheme.GREEN
+                        : (c.status == SecurityAuditor.Status.WARN ? UiTheme.AMBER : UiTheme.TEXT_MUTED);
+                row.addView(UiTheme.badge(this, c.status.name(), badgeColor));
+                UiTheme.add(this, card, row, 4);
+
+                UiTheme.add(this, card, UiTheme.text(this, c.value, 14, UiTheme.ORANGE, true), 4);
+                UiTheme.add(this, card, UiTheme.text(this, c.detail, 12, UiTheme.TEXT_MUTED, false), 0);
+                UiTheme.add(this, securityChecksContainer, card, 8);
+            }
         }
-        securitySummaryTitle.setText(warnCount == 0 ? "No warnings detected" : warnCount + " item(s) to review");
-        securitySummaryDetail.setText(passCount + " passed · " + warnCount + " warning(s) · " + s.securityChecks.size() + " total checks");
-        UiTheme.updateBadge(this, securitySummaryBadge,
-                warnCount == 0 ? "GOOD" : "REVIEW",
-                warnCount == 0 ? UiTheme.GREEN : UiTheme.AMBER);
 
-        securityChecksContainer.removeAllViews();
-        for (SecurityAuditor.AuditCheck c : s.securityChecks) {
-            LinearLayout card = UiTheme.card(this);
-            LinearLayout row = UiTheme.horizontal(this);
-            TextView title = UiTheme.text(this, c.title, 15, UiTheme.TEXT_PRIMARY, true);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            row.addView(title, lp);
-
-            int badgeColor = c.status == SecurityAuditor.Status.PASS ? UiTheme.GREEN
-                    : (c.status == SecurityAuditor.Status.WARN ? UiTheme.AMBER : UiTheme.TEXT_MUTED);
-            row.addView(UiTheme.badge(this, c.status.name(), badgeColor));
-            UiTheme.add(this, card, row, 4);
-
-            UiTheme.add(this, card, UiTheme.text(this, c.value, 14, UiTheme.ORANGE, true), 4);
-            UiTheme.add(this, card, UiTheme.text(this, c.detail, 12, UiTheme.TEXT_MUTED, false), 0);
-            UiTheme.add(this, securityChecksContainer, card, 8);
+        // Hardware (only update when Hardware tab is visible or unpopulated)
+        if (currentTab == Tab.HARDWARE || "Loading…".contentEquals(hwDeviceBody.getText())) {
+            hwDeviceBody.setText(
+                    "Manufacturer: " + s.manufacturer + "\n"
+                            + "Model: " + s.model + " (" + s.brand + ")\n"
+                            + "Android: " + s.androidVersion + " (API " + s.apiLevel + ")\n"
+                            + "Security patch: " + s.securityPatch + "\n"
+                            + "Build: " + s.buildType + " (" + s.buildTags + ")"
+            );
+            hwComputeBody.setText(
+                    "SoC: " + s.socInfo + "\n"
+                            + "Supported ABIs: " + s.abis + "\n"
+                            + "Logical processors: " + s.processors + "\n"
+                            + "Display: " + s.displayInfo + "\n"
+                            + "Hardware sensors: " + s.sensorCount + "\n"
+                            + "Uptime since boot: " + DiagnosticsReader.formatUptime(s.uptimeMinutes)
+            );
+            hwBatteryBody.setText(
+                    "Status: " + s.batteryStatus + " (" + s.batteryPlugged + ")\n"
+                            + "Health: " + s.batteryHealth + "\n"
+                            + "Voltage: " + s.batteryVoltageMv + " mV\n"
+                            + "Technology: " + s.batteryTechnology
+            );
         }
-
-        // Hardware
-        hwDeviceBody.setText(
-                "Manufacturer: " + s.manufacturer + "\n"
-                        + "Model: " + s.model + " (" + s.brand + ")\n"
-                        + "Android: " + s.androidVersion + " (API " + s.apiLevel + ")\n"
-                        + "Security patch: " + s.securityPatch + "\n"
-                        + "Build: " + s.buildType + " (" + s.buildTags + ")"
-        );
-        hwComputeBody.setText(
-                "SoC: " + s.socInfo + "\n"
-                        + "Supported ABIs: " + s.abis + "\n"
-                        + "Logical processors: " + s.processors + "\n"
-                        + "Display: " + s.displayInfo + "\n"
-                        + "Hardware sensors: " + s.sensorCount + "\n"
-                        + "Uptime since boot: " + DiagnosticsReader.formatUptime(s.uptimeMinutes)
-        );
-        hwBatteryBody.setText(
-                "Status: " + s.batteryStatus + " (" + s.batteryPlugged + ")\n"
-                        + "Health: " + s.batteryHealth + "\n"
-                        + "Voltage: " + s.batteryVoltageMv + " mV\n"
-                        + "Technology: " + s.batteryTechnology
-        );
 
         String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date(s.timestampMs));
         statusText.setText("Live readings • Last updated " + time);
@@ -1531,166 +1537,6 @@ public class MainActivity extends Activity {
 
     private void openFileManagerDialog() {
         startActivity(new Intent(this, FileManagerActivity.class));
-    }
-
-    private void showDirectoryBrowser(File startDir) {
-        final File[] currentDir = {startDir != null && startDir.exists() ? startDir : getFilesDir()};
-
-        LinearLayout container = UiTheme.vertical(this);
-        int p = UiTheme.dp(this, 14);
-        container.setPadding(p, p, p, p);
-        container.setBackgroundColor(UiTheme.BG);
-
-        TextView pathText = UiTheme.text(this, currentDir[0].getAbsolutePath(), 12, UiTheme.ORANGE, true);
-        UiTheme.add(this, container, pathText, 8);
-
-        LinearLayout topActions = UiTheme.horizontal(this);
-        Button upBtn = UiTheme.secondaryButton(this, "↑ Up", null);
-        Button newFolderBtn = UiTheme.secondaryButton(this, "+ Folder", null);
-        Button newFileBtn = UiTheme.secondaryButton(this, "+ File", null);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        upBtn.setTextSize(12);
-        newFolderBtn.setTextSize(12);
-        newFileBtn.setTextSize(12);
-        topActions.addView(upBtn, bLp);
-        LinearLayout.LayoutParams bLp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bLp2.leftMargin = UiTheme.dp(this, 6);
-        topActions.addView(newFolderBtn, bLp2);
-        topActions.addView(newFileBtn, bLp2);
-        UiTheme.add(this, container, topActions, 10);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout listBox = UiTheme.vertical(this);
-        scroll.addView(listBox);
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(this, 380));
-        container.addView(scroll, sLp);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Forge Sentinel File Manager")
-                .setView(container)
-                .setPositiveButton("Close", null)
-                .create();
-
-        final Runnable[] renderRef = new Runnable[1];
-        renderRef[0] = () -> {
-            File dir = currentDir[0];
-            pathText.setText(dir.getAbsolutePath());
-            listBox.removeAllViews();
-
-            File[] raw = dir.listFiles();
-            if (raw == null) {
-                UiTheme.add(this, listBox, UiTheme.text(this, "Cannot read directory (permission denied).", 13, UiTheme.AMBER, false), 6);
-                return;
-            }
-            List<File> items = new ArrayList<>(Arrays.asList(raw));
-            items.sort((a, b) -> {
-                if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
-                return a.getName().compareToIgnoreCase(b.getName());
-            });
-
-            if (items.isEmpty()) {
-                UiTheme.add(this, listBox, UiTheme.text(this, "Empty folder", 13, UiTheme.TEXT_MUTED, false), 6);
-                return;
-            }
-
-            for (File f : items) {
-                LinearLayout row = UiTheme.card(this);
-                String prefix = f.isDirectory() ? "[DIR] " : "";
-                UiTheme.add(this, row, UiTheme.text(this, prefix + f.getName(), 14,
-                        f.isDirectory() ? UiTheme.ORANGE : UiTheme.TEXT_PRIMARY, true), 2);
-                String meta = f.isDirectory() ? "Folder" : MobileTools.formatSize(f.length());
-                UiTheme.add(this, row, UiTheme.text(this, meta, 11, UiTheme.TEXT_MUTED, false), 0);
-                row.setOnClickListener(v -> {
-                    if (f.isDirectory()) {
-                        currentDir[0] = f;
-                        renderRef[0].run();
-                    } else {
-                        showFileActionsDialog(f, renderRef[0]);
-                    }
-                });
-                UiTheme.add(this, listBox, row, 6);
-            }
-        };
-
-        upBtn.setOnClickListener(v -> {
-            File parent = currentDir[0].getParentFile();
-            if (parent != null && parent.canRead()) {
-                currentDir[0] = parent;
-                renderRef[0].run();
-            }
-        });
-
-        newFolderBtn.setOnClickListener(v -> promptNameDialog("New folder name", "", name -> {
-            File target = new File(currentDir[0], name);
-            if (target.mkdirs()) {
-                renderRef[0].run();
-            } else {
-                Toast.makeText(this, "Could not create folder", Toast.LENGTH_SHORT).show();
-            }
-        }));
-
-        newFileBtn.setOnClickListener(v -> promptNameDialog("New text file name", "note.txt", name -> {
-            File target = new File(currentDir[0], name);
-            openTextEditorDialog(target.getName(), "", target, renderRef[0]);
-        }));
-
-        renderRef[0].run();
-        dialog.show();
-    }
-
-    private void showFileActionsDialog(File file, Runnable onChanged) {
-        String[] opts = {"Edit in Text Editor", "Convert text → PDF", "Compute SHA-256 / MD5", "Rename", "Delete"};
-        new AlertDialog.Builder(this)
-                .setTitle(file.getName())
-                .setItems(opts, (d, which) -> {
-                    if (which == 0) {
-                        String content = readFileTextSafe(file);
-                        openTextEditorDialog(file.getName(), content, file, onChanged);
-                    } else if (which == 1) {
-                        pendingPdfText = readFileTextSafe(file);
-                        createPdfDocument(REQ_CREATE_TEXT_PDF, file.getName() + ".pdf");
-                    } else if (which == 2) {
-                        computeAndShowFileHash(Uri.fromFile(file));
-                    } else if (which == 3) {
-                        promptNameDialog("Rename file", file.getName(), newName -> {
-                            File dest = new File(file.getParentFile(), newName);
-                            if (file.renameTo(dest)) {
-                                onChanged.run();
-                            } else {
-                                Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
-                            }
-                        });
-                    } else if (which == 4) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("Delete " + file.getName() + "?")
-                                .setPositiveButton("Delete", (dd, ww) -> {
-                                    if (file.delete()) {
-                                        onChanged.run();
-                                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
-                                    } else {
-                                        Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
-                                    }
-                                })
-                                .setNegativeButton("Cancel", null)
-                                .show();
-                    }
-                })
-                .show();
-    }
-
-    private void promptNameDialog(String title, String initial, java.util.function.Consumer<String> onConfirm) {
-        EditText input = new EditText(this);
-        input.setText(initial);
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setView(input)
-                .setPositiveButton("OK", (d, w) -> {
-                    String val = input.getText().toString().trim();
-                    if (!val.isEmpty()) onConfirm.accept(val);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
     }
 
     private void openCalculatorDialog() {
@@ -2959,5 +2805,14 @@ public class MainActivity extends Activity {
         active = false;
         handler.removeCallbacks(tick);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopUpdateButtonShine();
+        handler.removeCallbacksAndMessages(null);
+        backupExecutor.shutdownNow();
+        updateExecutor.shutdownNow();
+        super.onDestroy();
     }
 }
