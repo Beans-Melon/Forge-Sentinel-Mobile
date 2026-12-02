@@ -82,6 +82,8 @@ public class DownloadManagerActivity extends Activity {
     };
 
     private boolean running;
+    private boolean choosingDestination;
+    private String browserDownloadUrl = "";
     private String activeUrl = "";
     private String activeName = "download.bin";
     private String activeCookie = "";
@@ -90,6 +92,11 @@ public class DownloadManagerActivity extends Activity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            activeUrl = savedInstanceState.getString("pendingUrl", "");
+            activeName = savedInstanceState.getString("pendingName", "download.bin");
+            choosingDestination = savedInstanceState.getBoolean("choosingDestination");
+        }
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
@@ -145,7 +152,7 @@ public class DownloadManagerActivity extends Activity {
         nameInput.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
         UiTheme.add(this, dlCard, nameInput, 8);
 
-        UiTheme.add(this, dlCard, UiTheme.text(this, "FORMAT", 11, UiTheme.TEXT_MUTED, true), 4);
+        UiTheme.add(this, dlCard, UiTheme.text(this, "FILENAME EXTENSION (NO CONVERSION)", 11, UiTheme.TEXT_MUTED, true), 4);
         LinearLayout fmtRow = UiTheme.horizontal(this);
         for (int i = 0; i < formats.length; i++) {
             String f = formats[i];
@@ -206,7 +213,7 @@ public class DownloadManagerActivity extends Activity {
         root.addView(scroll, sLp);
         setContentView(root);
 
-        applyIncomingExtras();
+        applyIncomingExtras(savedInstanceState == null);
         selectFormat(selectedFormat);
         setFilter(Filter.ALL);
         renderNativeTorrents();
@@ -225,30 +232,25 @@ public class DownloadManagerActivity extends Activity {
         super.onPause();
     }
 
-    private void applyIncomingExtras() {
+    private void applyIncomingExtras(boolean firstLaunch) {
         Intent i = getIntent();
         if (i == null) return;
         String url = i.getStringExtra(EXTRA_URL);
         String name = i.getStringExtra(EXTRA_FILENAME);
         String mime = i.getStringExtra(EXTRA_MIME);
+        browserDownloadUrl = url == null ? "" : url.trim();
         activeCookie = i.getStringExtra(EXTRA_COOKIE) != null ? i.getStringExtra(EXTRA_COOKIE) : "";
         activeReferer = i.getStringExtra(EXTRA_REFERER) != null ? i.getStringExtra(EXTRA_REFERER) : "";
         String torUri = i.getStringExtra(EXTRA_TORRENT_URI);
-        if (torUri != null && !torUri.trim().isEmpty()) {
+        if (torUri != null && !torUri.trim().isEmpty() && firstLaunch) {
             startNativeTorrent(Uri.parse(torUri.trim()));
         }
         if (url != null && !url.trim().isEmpty()) {
             urlInput.setText(url.trim());
             String lower = url.toLowerCase(Locale.US);
-            if (lower.startsWith("magnet:") || lower.contains(".torrent")) {
+            if (lower.startsWith("magnet:") || "application/x-bittorrent".equalsIgnoreCase(mime)
+                    || lower.split("[?#]", 2)[0].endsWith(".torrent")) {
                 selectedFormat = "Torrent";
-            } else if (lower.contains(".mp3") || (mime != null && mime.contains("mpeg"))) {
-                selectedFormat = "MP3";
-            } else if (lower.contains(".m4a") || lower.contains(".aac") || lower.contains("audio/mp4")) {
-                selectedFormat = "M4A";
-            } else if (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mkv")
-                    || (mime != null && mime.contains("mp4"))) {
-                selectedFormat = "MP4";
             }
         }
         if (name != null && !name.trim().isEmpty()) {
@@ -297,7 +299,7 @@ public class DownloadManagerActivity extends Activity {
     }
 
     private void onStartClick() {
-        if (running) return;
+        if (running || choosingDestination) return;
         String url = urlInput.getText().toString().trim();
         if (url.isEmpty()) {
             Toast.makeText(this, "Enter a URL or magnet link", Toast.LENGTH_SHORT).show();
@@ -305,12 +307,12 @@ public class DownloadManagerActivity extends Activity {
         }
         String lower = url.toLowerCase(Locale.US);
         if (lower.startsWith("magnet:")) {
-            DownloadHistory.add(this, "Magnet Torrent", url, "Started native BitTorrent download", true);
-            renderHistory();
             executor.execute(() -> {
                 try {
                     NativeTorrentEngine.getInstance().startMagnet(this, url);
                     handler.post(() -> {
+                        DownloadHistory.add(this, "Magnet Torrent", url, "Started native BitTorrent download", true);
+                        renderHistory();
                         statusText.setText("Native torrent started (fetching magnet metadata & peers)…");
                         renderNativeTorrents();
                         Toast.makeText(this, "Downloading torrent natively in FS", Toast.LENGTH_SHORT).show();
@@ -324,16 +326,27 @@ public class DownloadManagerActivity extends Activity {
             });
             return;
         }
-        if (lower.contains("youtube.com/") || lower.contains("youtu.be/")) {
-            new AlertDialog.Builder(this)
-                    .setTitle("YouTube Adaptive Stream")
-                    .setMessage("YouTube serves adaptive/encrypted streams rather than a direct .mp4/.mp3 file URL. Paste a direct media stream URL (.mp4, .mp3, .m4a) or use FS Browser on direct media hosts.")
-                    .setPositiveButton("OK", null)
-                    .show();
+        java.net.URI source;
+        try {
+            source = DownloadSource.webUrl(url);
+        } catch (IllegalArgumentException invalid) {
+            Toast.makeText(this, "Enter a valid file URL or magnet link.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            Toast.makeText(this, "URL must start with http://, https://, or magnet:", Toast.LENGTH_SHORT).show();
+        String provider = DownloadSource.providerPage(source);
+        if (provider != null || DownloadSource.playlist(source)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(provider == null ? "Streaming playlist" : provider + " page")
+                    .setMessage("Use the site's Download or Export option when available. Then open the exported file in FS, or paste a direct media file URL. Watch pages and streaming playlists are not downloadable files.")
+                    .setPositiveButton(provider == null ? "OK" : "Open source page", (dialog, button) -> {
+                        if (provider != null) {
+                            Intent browser = new Intent(this, BrowserActivity.class);
+                            browser.putExtra(BrowserActivity.EXTRA_OPEN_URL, url);
+                            startActivity(browser);
+                        }
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
             return;
         }
 
@@ -353,6 +366,7 @@ public class DownloadManagerActivity extends Activity {
             save.setType("*/*");
             save.putExtra(Intent.EXTRA_TITLE, activeName);
             startActivityForResult(save, REQ_SAVE_FILE);
+            choosingDestination = true;
         } catch (Exception e) {
             Toast.makeText(this, "Could not open save dialog", Toast.LENGTH_SHORT).show();
         }
@@ -372,6 +386,7 @@ public class DownloadManagerActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAVE_FILE) choosingDestination = false;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         if (requestCode == REQ_SAVE_FILE) {
             run32SegmentDownload(activeUrl, activeName, data.getData());
@@ -386,17 +401,23 @@ public class DownloadManagerActivity extends Activity {
         segmentView.reset();
         startBtn.setEnabled(false);
         cancelBtn.setVisibility(View.VISIBLE);
-        statusText.setText("Connecting 32 segments for " + fileName + "…");
+        statusText.setText("Connecting for " + fileName + "…");
+        String cookie = url.equals(browserDownloadUrl) ? activeCookie : null;
+        String referer = url.equals(browserDownloadUrl) ? activeReferer : null;
 
-        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, activeCookie, activeReferer, cancelFlag,
+        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, cookie, referer, cancelFlag,
                 new SegmentedDownloader.Listener() {
                     @Override
                     public void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec) {
                         handler.post(() -> {
                             segmentView.updateSegments(segProgress, segStates);
                             String totalStr = totalBytes > 0 ? (" / " + MobileTools.formatSize(totalBytes)) : "";
-                            statusText.setText(MobileTools.formatSize(downloadedBytes) + totalStr
-                                    + " · " + MobileTools.formatSize((long) speedBytesPerSec) + "/s");
+                            if (totalBytes > 0 && downloadedBytes == totalBytes) {
+                                statusText.setText("Finishing " + MobileTools.formatSize(downloadedBytes) + "…");
+                            } else {
+                                statusText.setText(MobileTools.formatSize(downloadedBytes) + totalStr
+                                        + " · " + MobileTools.formatSize((long) speedBytesPerSec) + "/s");
+                            }
                         });
                     }
 
@@ -410,6 +431,7 @@ public class DownloadManagerActivity extends Activity {
                             statusText.setText(summary);
                             renderHistory();
                             Toast.makeText(DownloadManagerActivity.this, summary, Toast.LENGTH_LONG).show();
+                            segmentView.finishTransfer(success, cancelFlag.get());
                             if (success && fileName.toLowerCase(Locale.US).endsWith(".torrent")) {
                                 handleDownloadedTorrent(outputUri);
                             }
@@ -571,6 +593,16 @@ public class DownloadManagerActivity extends Activity {
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText(label, val));
             Toast.makeText(this, label + " copied", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (choosingDestination) {
+            state.putString("pendingUrl", activeUrl);
+            state.putString("pendingName", activeName);
+            state.putBoolean("choosingDestination", true);
         }
     }
 

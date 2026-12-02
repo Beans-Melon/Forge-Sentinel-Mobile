@@ -2,260 +2,342 @@ package com.codelinecore.forgesentinel;
 
 import android.content.Context;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLongArray;
 
-/**
- * 32-segment parallel HTTP Range download accelerator, adapted from Forge Sentinel Browser.
- */
 final class SegmentedDownloader {
     static final int SEGMENTS = 32;
     private static final int POOL_SIZE = 8;
+    private static final long MIN_SEGMENTED_BYTES = 256 * 1024;
+    private static final int IDLE = SegmentProgressView.STATE_IDLE;
+    private static final int ACTIVE = SegmentProgressView.STATE_ACTIVE;
+    private static final int DONE = SegmentProgressView.STATE_DONE;
+    private static final int ERROR = SegmentProgressView.STATE_ERROR;
 
     interface Listener {
-        void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec);
+        void onProgress(float[] progress, int[] states, long downloaded, long total, double bytesPerSecond);
         void onFinished(String summary, boolean success);
+    }
+
+    private record Probe(long length, String etag, String resource) {}
+    private record Source(URI url, String cookie, String referer) {}
+    private static final class RangeUnavailable extends IOException {
+        RangeUnavailable() { super("Server declined a validated byte range."); }
     }
 
     private SegmentedDownloader() {}
 
-    static void download(Context ctx, String urlStr, Uri outputUri, AtomicBoolean cancelFlag, Listener listener) {
-        download(ctx, urlStr, outputUri, null, null, cancelFlag, listener);
-    }
-
-    static void download(Context ctx, String urlStr, Uri outputUri, String cookie, String referer,
-                         AtomicBoolean cancelFlag, Listener listener) {
-        File tempFile = new File(ctx.getCacheDir(), "fs_32seg_" + System.currentTimeMillis() + ".tmp");
-        float[] segProgress = new float[SEGMENTS];
-        int[] segStates = new int[SEGMENTS];
-        AtomicLong totalDownloaded = new AtomicLong(0L);
-        long startTimeMs = System.currentTimeMillis();
-
+    static void download(Context context, String url, Uri output, String cookie, String referer,
+                         AtomicBoolean cancel, Listener listener) {
+        File stage = null;
+        boolean saved = false;
+        boolean segmented = false;
+        String summary;
         try {
-            URL url = new URL(urlStr);
-            HttpURLConnection probe = (HttpURLConnection) url.openConnection();
-            probe.setRequestMethod("HEAD");
-            probe.setInstanceFollowRedirects(true);
-            probe.setConnectTimeout(12000);
-            probe.setReadTimeout(12000);
-            applyHeaders(probe, cookie, referer);
-            int code = probe.getResponseCode();
-            long totalBytes = probe.getContentLengthLong();
-            String acceptRanges = probe.getHeaderField("Accept-Ranges");
-            probe.disconnect();
-
-            if (code >= 400 || totalBytes <= 0) {
-                // Fallback single-stream download with 32-segment visual mapping
-                singleStreamFallback(ctx, urlStr, outputUri, cookie, referer, cancelFlag, listener, segProgress, segStates, startTimeMs);
-                return;
-            }
-
-            boolean supportsRange = "bytes".equalsIgnoreCase(acceptRanges) && totalBytes >= 262144L;
-            if (!supportsRange) {
-                singleStreamFallback(ctx, urlStr, outputUri, cookie, referer, cancelFlag, listener, segProgress, segStates, startTimeMs);
-                return;
-            }
-
-            try (RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
-                raf.setLength(totalBytes);
-            }
-
-            long chunkSize = totalBytes / SEGMENTS;
-            ExecutorService pool = Executors.newFixedThreadPool(POOL_SIZE);
-            try {
-                List<Future<?>> futures = new ArrayList<>();
-
-                for (int i = 0; i < SEGMENTS; i++) {
-                    final int idx = i;
-                    final long start = i * chunkSize;
-                    final long end = (i == SEGMENTS - 1) ? (totalBytes - 1) : ((i + 1) * chunkSize - 1);
-                    final long segLen = (end - start) + 1;
-
-                    futures.add(pool.submit(() -> {
-                        if (cancelFlag.get()) return;
-                        segStates[idx] = SegmentProgressView.STATE_ACTIVE;
-                        try {
-                            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                            conn.setInstanceFollowRedirects(true);
-                            conn.setConnectTimeout(15000);
-                            conn.setReadTimeout(30000);
-                            applyHeaders(conn, cookie, referer);
-                            conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
-
-                            int c = conn.getResponseCode();
-                            if (c != 206 && c != 200) {
-                                conn.disconnect();
-                                segStates[idx] = SegmentProgressView.STATE_ERROR;
-                                return;
-                            }
-
-                            long segRead = 0L;
-                            byte[] buf = new byte[16384];
-                            try (InputStream in = conn.getInputStream();
-                                 RandomAccessFile raf = new RandomAccessFile(tempFile, "rw")) {
-                                raf.seek(start);
-                                int r;
-                                while (!cancelFlag.get() && (r = in.read(buf)) != -1) {
-                                    int toWrite = (int) Math.min(r, segLen - segRead);
-                                    if (toWrite <= 0) break;
-                                    raf.write(buf, 0, toWrite);
-                                    segRead += toWrite;
-                                    segProgress[idx] = (float) segRead / segLen;
-                                    totalDownloaded.addAndGet(toWrite);
-                                }
-                            } finally {
-                                conn.disconnect();
-                            }
-                            if (!cancelFlag.get() && segRead >= segLen) {
-                                segProgress[idx] = 1f;
-                                segStates[idx] = SegmentProgressView.STATE_DONE;
-                            }
-                        } catch (Exception e) {
-                            segStates[idx] = SegmentProgressView.STATE_ERROR;
-                        }
-                    }));
+            Source source = new Source(DownloadSource.webUrl(url), cookie, referer);
+            stage = File.createTempFile("fs-download-", ".part", context.getCacheDir());
+            checkCancelled(cancel);
+            Probe probe = probe(source);
+            if (probe != null) {
+                try {
+                    parallel(source, probe, stage, cancel, listener);
+                    segmented = true;
+                } catch (RangeUnavailable unavailable) {
+                    checkCancelled(cancel);
                 }
-
-                // Progress ticker while 32 segments run
-                while (true) {
-                    boolean allDone = true;
-                    for (Future<?> f : futures) {
-                        if (!f.isDone()) {
-                            allDone = false;
-                            break;
-                        }
-                    }
-                    long dl = totalDownloaded.get();
-                    double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startTimeMs) / 1000.0);
-                    listener.onProgress(segProgress.clone(), segStates.clone(), dl, totalBytes, dl / elapsedSec);
-                    if (allDone || cancelFlag.get()) break;
-                    Thread.sleep(120);
-                }
-            } finally {
-                pool.shutdownNow();
             }
-
-            if (cancelFlag.get()) {
-                listener.onFinished("Download cancelled.", false);
-                return;
-            }
-
-            // Copy assembled temp file to user's chosen output Uri
-            try (FileInputStream in = new FileInputStream(tempFile);
-                 OutputStream out = ctx.getContentResolver().openOutputStream(outputUri)) {
-                if (out == null) throw new IllegalStateException("Cannot open destination file.");
-                byte[] buf = new byte[32768];
-                int r;
-                while ((r = in.read(buf)) != -1) {
-                    out.write(buf, 0, r);
+            if (!segmented) single(source, stage, cancel, listener);
+            checkCancelled(cancel);
+            try (InputStream in = new FileInputStream(stage);
+                 OutputStream out = context.getContentResolver().openOutputStream(output, "wt")) {
+                if (out == null) throw new IOException("Could not open the chosen destination.");
+                byte[] buffer = new byte[32768];
+                int count;
+                while ((count = in.read(buffer)) >= 0) {
+                    checkCancelled(cancel);
+                    out.write(buffer, 0, count);
                 }
                 out.flush();
             }
-
-            double sec = Math.max(0.1, (System.currentTimeMillis() - startTimeMs) / 1000.0);
-            String summary = String.format(Locale.US, "Completed %s in %.1fs (%s/s, 32 segments)",
-                    MobileTools.formatSize(totalBytes), sec, MobileTools.formatSize((long) (totalBytes / sec)));
-            listener.onFinished(summary, true);
-        } catch (Exception e) {
-            listener.onFinished("Download failed: " + (e.getMessage() != null ? e.getMessage() : "Error"), false);
+            checkCancelled(cancel);
+            saved = true;
+            long length = stage.length();
+            finishedProgress(listener, length);
+            summary = "Completed " + MobileTools.formatSize(length)
+                    + (segmented ? " · 32 segments" : " · single connection");
+        } catch (Exception error) {
+            summary = cancel.get() ? "Download cancelled." : "Download failed: " + error.getMessage();
         } finally {
-            if (tempFile.exists()) {
-                tempFile.delete();
+            if (stage != null) stage.delete();
+        }
+        if (!saved) {
+            try {
+                if (!DocumentsContract.deleteDocument(context.getContentResolver(), output))
+                    summary += " Check the selected destination for a partial file.";
+            } catch (Exception ignored) {
+                summary += " Check the selected destination for a partial file.";
             }
         }
+        listener.onFinished(summary, saved);
     }
 
-    private static void applyHeaders(HttpURLConnection conn, String cookie, String referer) {
-        conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/0.32");
-        if (cookie != null && !cookie.isEmpty()) {
-            conn.setRequestProperty("Cookie", cookie);
-        }
-        if (referer != null && !referer.isEmpty()) {
-            conn.setRequestProperty("Referer", referer);
+    private static Probe probe(Source source) {
+        HttpURLConnection connection = null;
+        try {
+            connection = connect(source, "HEAD", null, null);
+            if (connection.getResponseCode() != 200 || !identity(connection)) return null;
+            long length = connection.getContentLengthLong();
+            String tag = connection.getHeaderField("ETag");
+            return length >= MIN_SEGMENTED_BYTES && DownloadSource.strongEtag(tag)
+                    && "bytes".equalsIgnoreCase(connection.getHeaderField("Accept-Ranges"))
+                    ? new Probe(length, tag, connection.getURL().toExternalForm()) : null;
+        } catch (IOException ignored) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
         }
     }
 
-    private static void singleStreamFallback(
-            Context ctx,
-            String urlStr,
-            Uri outputUri,
-            String cookie,
-            String referer,
-            AtomicBoolean cancelFlag,
-            Listener listener,
-            float[] segProgress,
-            int[] segStates,
-            long startTimeMs
-    ) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(30000);
-        applyHeaders(conn, cookie, referer);
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            conn.disconnect();
-            throw new IllegalStateException("HTTP " + code);
+    private static void parallel(Source source, Probe probe, File stage, AtomicBoolean cancel,
+                                 Listener listener) throws Exception {
+        try (RandomAccessFile file = new RandomAccessFile(stage, "rw")) {
+            file.setLength(probe.length);
         }
-        long total = conn.getContentLengthLong();
-        long dl = 0L;
-        byte[] buf = new byte[16384];
-        try (InputStream in = conn.getInputStream();
-             OutputStream out = ctx.getContentResolver().openOutputStream(outputUri)) {
-            if (out == null) throw new IllegalStateException("Cannot open destination file.");
-            int r;
-            long lastEmit = 0;
-            while (!cancelFlag.get() && (r = in.read(buf)) != -1) {
-                out.write(buf, 0, r);
-                dl += r;
-                long now = System.currentTimeMillis();
-                if (now - lastEmit >= 120) {
-                    lastEmit = now;
-                    float frac = total > 0 ? Math.min(1f, (float) dl / total) : 0.5f;
-                    float scaled = frac * SEGMENTS;
-                    for (int i = 0; i < SEGMENTS; i++) {
-                        if (scaled >= i + 1) {
-                            segProgress[i] = 1f;
-                            segStates[i] = SegmentProgressView.STATE_DONE;
-                        } else if (scaled > i) {
-                            segProgress[i] = scaled - i;
-                            segStates[i] = SegmentProgressView.STATE_ACTIVE;
-                        } else {
-                            segProgress[i] = 0f;
-                            segStates[i] = SegmentProgressView.STATE_IDLE;
-                        }
+        AtomicLongArray received = new AtomicLongArray(SEGMENTS);
+        AtomicIntegerArray states = new AtomicIntegerArray(SEGMENTS);
+        ExecutorService pool = Executors.newFixedThreadPool(POOL_SIZE);
+        ExecutorCompletionService<Void> completed = new ExecutorCompletionService<>(pool);
+        List<Future<Void>> jobs = new ArrayList<>();
+        long started = System.nanoTime();
+        try {
+            for (int i = 0; i < SEGMENTS; i++) {
+                int index = i;
+                long chunk = probe.length / SEGMENTS;
+                long start = index * chunk;
+                long end = index == SEGMENTS - 1 ? probe.length - 1 : start + chunk - 1;
+                jobs.add(completed.submit(() -> {
+                    states.set(index, ACTIVE);
+                    try {
+                        segment(source, probe, stage, start, end, index, received, cancel);
+                        states.set(index, DONE);
+                    } catch (IOException error) {
+                        states.set(index, ERROR);
+                        throw error;
                     }
-                    double sec = Math.max(0.1, (now - startTimeMs) / 1000.0);
-                    listener.onProgress(segProgress.clone(), segStates.clone(), dl, total, dl / sec);
+                    return null;
+                }));
+            }
+            int remaining = SEGMENTS;
+            while (remaining > 0) {
+                checkCancelled(cancel);
+                Future<Void> next = completed.poll(120, TimeUnit.MILLISECONDS);
+                if (next != null) {
+                    next.get();
+                    remaining--;
+                }
+                emitRanges(probe.length, received, states, listener, started);
+            }
+        } catch (ExecutionException error) {
+            emitRanges(probe.length, received, states, listener, started);
+            if (error.getCause() instanceof RangeUnavailable unavailable) throw unavailable;
+            if (error.getCause() instanceof IOException failure) throw failure;
+            throw new IOException("A download worker failed.", error.getCause());
+        } finally {
+            for (Future<Void> job : jobs) job.cancel(true);
+            pool.shutdownNow();
+            // The staged file must not be reused or removed while any worker can still write.
+            boolean interrupted = Thread.interrupted();
+            while (!pool.isTerminated()) {
+                try {
+                    pool.awaitTermination(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
                 }
             }
-            out.flush();
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void segment(Source source, Probe probe, File stage, long start, long end,
+                                int index, AtomicLongArray received, AtomicBoolean cancel) throws IOException {
+        checkCancelled(cancel);
+        HttpURLConnection connection = connect(source, "GET", "bytes=" + start + "-" + end, probe.etag);
+        try {
+            int status = connection.getResponseCode();
+            if (status == 200 || status == 416) throw new RangeUnavailable();
+            if (status != 206 || !identity(connection)
+                    || !probe.resource.equals(connection.getURL().toExternalForm())
+                    || !DownloadSource.exactRange(connection.getHeaderField("Content-Range"), start, end, probe.length)
+                    || !probe.etag.equals(connection.getHeaderField("ETag"))
+                    || !DownloadSource.playableFile(connection.getContentType())) {
+                throw new IOException("Invalid or inconsistent segment response (HTTP " + status + ").");
+            }
+            long expected = end - start + 1;
+            byte[] buffer = new byte[16384];
+            try (InputStream in = connection.getInputStream();
+                 RandomAccessFile out = new RandomAccessFile(stage, "rw")) {
+                out.seek(start);
+                long count = 0;
+                while (count < expected) {
+                    checkCancelled(cancel);
+                    int n = in.read(buffer, 0, (int) Math.min(buffer.length, expected - count));
+                    if (n < 0) throw new IOException("A segment ended before all bytes arrived.");
+                    out.write(buffer, 0, n);
+                    count += n;
+                    received.set(index, count);
+                }
+                if (in.read() != -1) throw new IOException("A segment exceeded its declared range.");
+            }
         } finally {
-            conn.disconnect();
+            connection.disconnect();
         }
-        if (cancelFlag.get()) {
-            listener.onFinished("Download cancelled.", false);
-            return;
+    }
+
+    private static void single(Source source, File stage, AtomicBoolean cancel, Listener listener)
+            throws IOException {
+        emitSingle(listener, 0, -1, System.nanoTime());
+        HttpURLConnection connection = connect(source, "GET", null, null);
+        try {
+            int status = connection.getResponseCode();
+            if (status != 200) throw new IOException("Server returned HTTP " + status + ".");
+            if (!DownloadSource.playableFile(connection.getContentType()))
+                throw new IOException("This link returned a web page or streaming playlist. Choose a direct file download.");
+            if (!identity(connection)) throw new IOException("Server returned an unexpected content encoding.");
+            long expected = connection.getContentLengthLong();
+            long started = System.nanoTime();
+            long lastUpdate = 0;
+            long count = 0;
+            byte[] buffer = new byte[32768];
+            try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(stage)) {
+                int n;
+                while ((n = in.read(buffer)) >= 0) {
+                    checkCancelled(cancel);
+                    count += n;
+                    if (expected >= 0 && count > expected) throw new IOException("File exceeded its declared length.");
+                    out.write(buffer, 0, n);
+                    long now = System.nanoTime();
+                    if (now - lastUpdate >= 120_000_000L) {
+                        emitSingle(listener, count, expected, started);
+                        lastUpdate = now;
+                    }
+                }
+            }
+            if (expected >= 0 && count != expected) throw new IOException("File ended before all bytes arrived.");
+            emitSingle(listener, count, expected, started);
+        } finally {
+            connection.disconnect();
         }
+    }
+
+    private static HttpURLConnection connect(Source source, String method, String range, String etag)
+            throws IOException {
+        URI url = source.url;
+        boolean sendSiteHeaders = "https".equalsIgnoreCase(url.getScheme());
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection connection = (HttpURLConnection) url.toURL().openConnection();
+            boolean keep = false;
+            try {
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod(method);
+                connection.setConnectTimeout(12000);
+                connection.setReadTimeout(15000);
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                if (range != null) connection.setRequestProperty("Range", range);
+                if (etag != null) connection.setRequestProperty("If-Range", etag);
+                if (sendSiteHeaders) {
+                    if (source.cookie != null && !source.cookie.isEmpty())
+                        connection.setRequestProperty("Cookie", source.cookie);
+                    if (source.referer != null && !source.referer.isEmpty())
+                        connection.setRequestProperty("Referer", source.referer);
+                }
+                int status = connection.getResponseCode();
+                if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+                    keep = true;
+                    return connection;
+                }
+                String location = connection.getHeaderField("Location");
+                if (location == null) throw new IOException("Redirect lacks a destination.");
+                URI next = DownloadSource.webUrl(url.resolve(location).toString());
+                if ("https".equalsIgnoreCase(url.getScheme()) && !"https".equalsIgnoreCase(next.getScheme()))
+                    throw new IOException("The server redirected to an insecure connection.");
+                sendSiteHeaders &= DownloadSource.sameOrigin(url, next);
+                url = next;
+            } finally {
+                if (!keep) connection.disconnect();
+            }
+        }
+        throw new IOException("Too many download redirects.");
+    }
+
+    private static boolean identity(HttpURLConnection connection) {
+        String encoding = connection.getContentEncoding();
+        return encoding == null || "identity".equalsIgnoreCase(encoding);
+    }
+
+    private static void checkCancelled(AtomicBoolean cancel) throws IOException {
+        if (cancel.get() || Thread.currentThread().isInterrupted()) throw new IOException("Download interrupted.");
+    }
+
+    private static void emitRanges(long total, AtomicLongArray received, AtomicIntegerArray states,
+                                   Listener listener, long started) {
+        float[] progress = new float[SEGMENTS];
+        int[] display = new int[SEGMENTS];
+        long count = 0;
+        long chunk = total / SEGMENTS;
         for (int i = 0; i < SEGMENTS; i++) {
-            segProgress[i] = 1f;
-            segStates[i] = SegmentProgressView.STATE_DONE;
+            int state = states.get(i);
+            long bytes = received.get(i);
+            progress[i] = (float) bytes / (i == SEGMENTS - 1 ? total - i * chunk : chunk);
+            display[i] = state;
+            count += bytes;
         }
-        listener.onProgress(segProgress, segStates, dl, dl, 0);
-        listener.onFinished("Completed " + MobileTools.formatSize(dl) + " (single-stream fallback)", true);
+        listener.onProgress(progress, display, count, total, rate(count, started));
+    }
+
+    private static void emitSingle(Listener listener, long count, long total, long started) {
+        float[] progress = new float[SEGMENTS];
+        int[] states = new int[SEGMENTS];
+        if (total > 0) {
+            double scaled = Math.min((double) SEGMENTS, (double) count * SEGMENTS / total);
+            for (int i = 0; i < SEGMENTS; i++) {
+                progress[i] = (float) Math.max(0, Math.min(1, scaled - i));
+                states[i] = progress[i] == 1f ? DONE : i == (int) scaled ? ACTIVE : IDLE;
+            }
+        } else {
+            states[0] = ACTIVE;
+        }
+        listener.onProgress(progress, states, count, total, rate(count, started));
+    }
+
+    private static void finishedProgress(Listener listener, long length) {
+        float[] progress = new float[SEGMENTS];
+        int[] states = new int[SEGMENTS];
+        java.util.Arrays.fill(progress, 1f);
+        java.util.Arrays.fill(states, DONE);
+        listener.onProgress(progress, states, length, length, 0);
+    }
+
+    private static double rate(long count, long started) {
+        return count / Math.max(0.1, (System.nanoTime() - started) / 1_000_000_000.0);
     }
 }
