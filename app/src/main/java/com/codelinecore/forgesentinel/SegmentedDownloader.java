@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class SegmentedDownloader {
     static final int SEGMENTS = 32;
-    private static final int POOL_SIZE = 16;
+    private static final int POOL_SIZE = 8;
 
     interface Listener {
         void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec);
@@ -64,7 +64,7 @@ final class SegmentedDownloader {
                 return;
             }
 
-            boolean supportsRange = "bytes".equalsIgnoreCase(acceptRanges) && totalBytes >= SEGMENTS * 1024L;
+            boolean supportsRange = "bytes".equalsIgnoreCase(acceptRanges) && totalBytes >= 262144L;
             if (!supportsRange) {
                 singleStreamFallback(ctx, urlStr, outputUri, cookie, referer, cancelFlag, listener, segProgress, segStates, startTimeMs);
                 return;

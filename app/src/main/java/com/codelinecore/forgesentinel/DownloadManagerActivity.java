@@ -315,8 +315,11 @@ public class DownloadManagerActivity extends Activity {
                         renderNativeTorrents();
                         Toast.makeText(this, "Downloading torrent natively in FS", Toast.LENGTH_SHORT).show();
                     });
-                } catch (Exception e) {
-                    handler.post(() -> Toast.makeText(this, "Magnet error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                } catch (Throwable e) {
+                    handler.post(() -> {
+                        statusText.setText("Magnet error: " + e.getMessage());
+                        Toast.makeText(this, "Magnet error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    });
                 }
             });
             return;
@@ -432,7 +435,7 @@ public class DownloadManagerActivity extends Activity {
                     renderNativeTorrents();
                     Toast.makeText(this, "Downloading " + (tName != null ? tName : "torrent") + " natively in FS", Toast.LENGTH_SHORT).show();
                 });
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 handler.post(() -> {
                     statusText.setText("Torrent start failed: " + e.getMessage());
                     Toast.makeText(this, "Could not start torrent: " + e.getMessage(), Toast.LENGTH_LONG).show();
