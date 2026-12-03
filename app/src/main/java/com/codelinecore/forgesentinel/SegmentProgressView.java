@@ -36,9 +36,9 @@ public class SegmentProgressView extends View {
 
     public SegmentProgressView(Context context) {
         super(context);
-        trackPaint.setColor(0xFF232732);
+        trackPaint.setColor(UiTheme.BORDER);
         activePaint.setColor(UiTheme.ORANGE);
-        pulsePaint.setColor(0xFFFF9E44);
+        pulsePaint.setColor(UiTheme.AMBER);
         donePaint.setColor(UiTheme.GREEN);
         errorPaint.setColor(UiTheme.RED);
     }

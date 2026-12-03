@@ -2,9 +2,10 @@ package com.codelinecore.forgesentinel;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -17,17 +18,18 @@ import android.widget.TextView;
  * Shared visual tokens, card containers, and 3-tier button hierarchy for Forge Sentinel Mobile.
  */
 final class UiTheme {
-    static final int ORANGE = 0xFFFF6600;
-    static final int ORANGE_SOFT = 0x33FF6600;
-    static final int BG = 0xFF000000;
-    static final int CARD = 0xFF0A0A0D;
-    static final int CARD_ALT = 0xFF121216;
-    static final int BORDER = 0xFF1F1F26;
-    static final int TEXT_PRIMARY = Color.WHITE;
-    static final int TEXT_MUTED = 0xFFA5ABB8;
-    static final int GREEN = 0xFF2ECC71;
-    static final int AMBER = 0xFFF39C12;
-    static final int RED = 0xFFE74C3C;
+    // Windows Forge Sentinel v0.98 Theme and UiDesign colors.
+    static final int BG = 0xFF08090B;
+    static final int CARD = 0xFF14171C;
+    static final int CARD_ALT = 0xFF1B1F26;
+    static final int BORDER = 0xFF2F343E;
+    static final int SELECTION = 0xFF402514;
+    static final int TEXT_PRIMARY = 0xFFF2F2F2;
+    static final int TEXT_MUTED = 0xFFABB2BE;
+    static final int ORANGE = 0xFFFF6400;
+    static final int GREEN = 0xFF7CEDAA;
+    static final int AMBER = 0xFFFFB54D;
+    static final int RED = 0xFFFF7D8B;
 
     private UiTheme() {}
 
@@ -133,27 +135,32 @@ final class UiTheme {
 
     /** Tier 1: High-emphasis primary CTA button. */
     static Button primaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, ORANGE, Color.WHITE, 14, true, action);
-        b.setBackground(rounded(ORANGE, 10, ctx));
+        Button b = styledButton(ctx, title, BG, 14, true, action);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{-android.R.attr.state_enabled}, rounded(BORDER, 8, ctx));
+        background.addState(new int[0], buttonSurface(ctx, ORANGE, ORANGE, 8));
+        b.setBackground(background);
+        b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
+                new int[]{TEXT_MUTED, BG}));
         return b;
     }
 
     /** Tier 2: Outlined secondary action button. */
     static Button secondaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 13, false, action);
-        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 10, ctx));
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 13, false, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 8));
         return b;
     }
 
     /** Tier 3: Compact pill button for 2-up grids and toolbars. */
     static Button compactButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, CARD_ALT, TEXT_PRIMARY, 12, false, action);
-        b.setBackground(outlinedRounded(CARD_ALT, BORDER, 8, ctx));
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 13, false, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 8));
         b.setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7));
         return b;
     }
 
-    private static Button styledButton(Context ctx, String title, int bg, int fg, int sp, boolean bold, Runnable action) {
+    private static Button styledButton(Context ctx, String title, int fg, int sp, boolean bold, Runnable action) {
         Button b = new Button(ctx);
         b.setAllCaps(false);
         b.setText(title);
@@ -163,6 +170,10 @@ final class UiTheme {
             b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         }
         b.setStateListAnimator(null);
+        b.setMinimumHeight(dp(ctx, 48));
+        b.setMinHeight(dp(ctx, 48));
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
         b.setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 14), dp(ctx, 11));
         if (action != null) {
             b.setOnClickListener(v -> action.run());
@@ -170,11 +181,40 @@ final class UiTheme {
         return b;
     }
 
+    static void styleSelection(Button button, boolean selected) {
+        button.setSelected(selected);
+        button.setTextColor(selected ? ORANGE : TEXT_MUTED);
+        button.setBackground(buttonSurface(button.getContext(),
+                selected ? SELECTION : CARD, selected ? ORANGE : BORDER, 8));
+    }
+
+    private static RippleDrawable buttonSurface(Context ctx, int fill, int border, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(withAlpha(TEXT_PRIMARY, 0x33)),
+                outlinedRounded(fill, border, radius, ctx), null);
+    }
+
+    static void insetRoot(View root, int horizontalDp, int topDp, int bottomDp) {
+        Context ctx = root.getContext();
+        int horizontal = dp(ctx, horizontalDp);
+        int top = dp(ctx, topDp);
+        int bottom = dp(ctx, bottomDp);
+        root.setPadding(horizontal, top, horizontal, bottom);
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.displayCutout());
+                view.setPadding(horizontal + bars.left, top + bars.top,
+                        horizontal + bars.right, bottom + bars.bottom);
+                return insets;
+            });
+        }
+    }
+
     static ImageView brandIcon(Context ctx, int sizeDp) {
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(R.drawable.fs_icon);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iv.setBackgroundColor(BG);
         int sz = dp(ctx, sizeDp);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
         lp.leftMargin = dp(ctx, 8);

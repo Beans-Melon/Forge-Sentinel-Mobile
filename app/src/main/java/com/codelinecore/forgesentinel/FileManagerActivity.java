@@ -8,7 +8,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
@@ -17,7 +16,6 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -70,18 +68,7 @@ public class FileManagerActivity extends Activity {
 
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
-        int padH = UiTheme.dp(this, 14);
-        int padTop = UiTheme.dp(this, 12);
-        int padBot = UiTheme.dp(this, 14);
-        root.setPadding(padH, padTop, padH, padBot);
-
-        if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-                v.setPadding(padH + sys.left, padTop + sys.top, padH + sys.right, padBot + sys.bottom);
-                return insets;
-            });
-        }
+        UiTheme.insetRoot(root, 14, 10, 14);
 
         // Top App Bar
         LinearLayout topBar = UiTheme.horizontal(this);
@@ -89,13 +76,17 @@ public class FileManagerActivity extends Activity {
         topBar.addView(backBtn);
         topBar.addView(UiTheme.brandIcon(this, 26));
 
-        TextView title = UiTheme.text(this, "  File Manager", 18, UiTheme.TEXT_PRIMARY, true);
+        TextView title = UiTheme.text(this, "File Manager", 18, UiTheme.TEXT_PRIMARY, true);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         topBar.addView(title, tLp);
 
         storageBadge = UiTheme.badge(this, "STORAGE", UiTheme.ORANGE);
-        topBar.addView(storageBadge);
-        UiTheme.add(this, root, topBar, 10);
+        storageBadge.setGravity(android.view.Gravity.END);
+        UiTheme.add(this, root, topBar, 6);
+        LinearLayout storageRow = UiTheme.horizontal(this);
+        storageRow.setGravity(android.view.Gravity.END);
+        storageRow.addView(storageBadge);
+        UiTheme.add(this, root, storageRow, 8);
 
         // Quick-Jump Storage Chips
         HorizontalScrollView chipsScroll = new HorizontalScrollView(this);

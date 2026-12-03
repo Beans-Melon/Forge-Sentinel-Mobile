@@ -7,13 +7,11 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
-import android.view.WindowInsets;
 import android.webkit.URLUtil;
 import android.widget.Button;
 import android.widget.EditText;
@@ -95,27 +93,15 @@ public class DownloadManagerActivity extends Activity {
 
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
-        int padH = UiTheme.dp(this, 14);
-        int padTop = UiTheme.dp(this, 12);
-        int padBot = UiTheme.dp(this, 14);
-        root.setPadding(padH, padTop, padH, padBot);
-
-        if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-                v.setPadding(padH + sys.left, padTop + sys.top, padH + sys.right, padBot + sys.bottom);
-                return insets;
-            });
-        }
+        UiTheme.insetRoot(root, 14, 10, 14);
 
         // Top Bar
         LinearLayout topBar = UiTheme.horizontal(this);
         topBar.addView(UiTheme.compactButton(this, "← Back", this::finish));
         topBar.addView(UiTheme.brandIcon(this, 26));
-        TextView title = UiTheme.text(this, " Download Manager", 18, UiTheme.TEXT_PRIMARY, true);
+        TextView title = UiTheme.text(this, "Downloads", 18, UiTheme.TEXT_PRIMARY, true);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         topBar.addView(title, tLp);
-        topBar.addView(UiTheme.badge(this, "32-SEG", UiTheme.ORANGE));
         UiTheme.add(this, root, topBar, 10);
 
         ScrollView scroll = new ScrollView(this);
@@ -124,7 +110,7 @@ public class DownloadManagerActivity extends Activity {
 
         // New Download & Format Card
         LinearLayout dlCard = UiTheme.card(this);
-        UiTheme.add(this, dlCard, UiTheme.text(this, "NEW 32-SEGMENT DOWNLOAD / TORRENT", 12, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, dlCard, UiTheme.text(this, "New download", 12, UiTheme.TEXT_MUTED, true), 6);
 
         urlInput = new EditText(this);
         urlInput.setHint("Paste http(s):// or magnet: link");
@@ -145,12 +131,13 @@ public class DownloadManagerActivity extends Activity {
         nameInput.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
         UiTheme.add(this, dlCard, nameInput, 8);
 
-        UiTheme.add(this, dlCard, UiTheme.text(this, "FORMAT", 11, UiTheme.TEXT_MUTED, true), 4);
+        UiTheme.add(this, dlCard, UiTheme.text(this, "Format", 13, UiTheme.TEXT_MUTED, true), 4);
         LinearLayout fmtRow = UiTheme.horizontal(this);
         for (int i = 0; i < formats.length; i++) {
             String f = formats[i];
             Button fb = UiTheme.compactButton(this, f, () -> selectFormat(f));
-            fb.setTextSize(11);
+            fb.setTextSize(12);
+            fb.setPadding(0, fb.getPaddingTop(), 0, fb.getPaddingBottom());
             formatButtons.add(fb);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             if (i > 0) lp.leftMargin = UiTheme.dp(this, 4);
@@ -268,10 +255,7 @@ public class DownloadManagerActivity extends Activity {
         selectedFormat = fmt;
         for (int i = 0; i < formats.length; i++) {
             boolean sel = formats[i].equals(fmt);
-            Button b = formatButtons.get(i);
-            b.setBackground(sel
-                    ? UiTheme.rounded(UiTheme.ORANGE, 10, this)
-                    : UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 10, this));
+            UiTheme.styleSelection(formatButtons.get(i), sel);
         }
         String currentName = nameInput.getText().toString().trim();
         if (!currentName.isEmpty() && !"Auto".equals(fmt) && !"Torrent".equals(fmt)) {
@@ -291,9 +275,7 @@ public class DownloadManagerActivity extends Activity {
     }
 
     private void styleFilter(Button b, boolean sel) {
-        b.setBackground(sel
-                ? UiTheme.rounded(UiTheme.ORANGE, 10, this)
-                : UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 10, this));
+        UiTheme.styleSelection(b, sel);
     }
 
     private void onStartClick() {

@@ -8,14 +8,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
@@ -51,6 +49,7 @@ public class BrowserActivity extends Activity {
     static final String EXTRA_OPEN_URL = "open_url";
     private static final String FS_HOME_URL = "fs://home";
 
+    private final WebBrainCompanion webBrainCompanion = new WebBrainCompanion(this);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Set<String> detectedMediaUrls = new LinkedHashSet<>();
 
@@ -76,22 +75,11 @@ public class BrowserActivity extends Activity {
 
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
-        int padH = UiTheme.dp(this, 10);
-        int padTop = UiTheme.dp(this, 10);
-        int padBot = UiTheme.dp(this, 10);
-        root.setPadding(padH, padTop, padH, padBot);
-
-        if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-                v.setPadding(padH + sys.left, padTop + sys.top, padH + sys.right, padBot + sys.bottom);
-                return insets;
-            });
-        }
+        UiTheme.insetRoot(root, 10, 8, 10);
 
         // Top Navigation & Feature Bar
         HorizontalScrollView navScroll = new HorizontalScrollView(this);
-        navScroll.setHorizontalScrollBarEnabled(false);
+        navScroll.setHorizontalScrollBarEnabled(true);
         LinearLayout navRow = UiTheme.horizontal(this);
         android.widget.ImageView fsLogo = UiTheme.brandIcon(this, 24);
         fsLogo.setOnClickListener(v -> loadFsHome());
@@ -117,9 +105,8 @@ public class BrowserActivity extends Activity {
         redirectBtn = UiTheme.compactButton(this, "No-Redirect: ON", this::toggleRedirectGuard);
         privateBtn = UiTheme.compactButton(this, "Private: OFF", this::togglePrivateMode);
         mediaBtn = UiTheme.compactButton(this, "Media (0)", this::showDetectedMediaDialog);
-        Button historyBtn = UiTheme.compactButton(this, "Downloads", this::showDownloadHistoryDialog);
 
-        Button[] navBtns = {closeBtn, homeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn, historyBtn};
+        Button[] navBtns = {closeBtn, homeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn};
         for (int i = 0; i < navBtns.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -165,6 +152,22 @@ public class BrowserActivity extends Activity {
         gLp.leftMargin = UiTheme.dp(this, 6);
         addrRow.addView(goBtn, gLp);
         UiTheme.add(this, root, addrRow, 6);
+
+        LinearLayout workspace = UiTheme.horizontal(this);
+        Button[] workspaceButtons = {
+                UiTheme.compactButton(this, "FS TUBE",
+                        () -> startActivity(new Intent(this, FsTubeActivity.class))),
+                UiTheme.compactButton(this, "AI Companion",
+                        () -> webBrainCompanion.open(webView, privateMode)),
+                UiTheme.compactButton(this, "Downloads", this::showDownloadHistoryDialog)
+        };
+        for (Button action : workspaceButtons) {
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+            if (workspace.getChildCount() > 0) cell.leftMargin = UiTheme.dp(this, 6);
+            workspace.addView(action, cell);
+        }
+        UiTheme.add(this, root, workspace, 6);
 
         // Quick Bookmarks Strip
         HorizontalScrollView bmScroll = new HorizontalScrollView(this);
@@ -357,22 +360,22 @@ public class BrowserActivity extends Activity {
 
         return "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
                 + "<style>"
-                + "body{margin:0;padding:18px;background:#000000;color:#fff;font-family:sans-serif;}"
-                + ".logo{font-size:22px;font-weight:800;letter-spacing:0.5px;color:#fff;}"
-                + ".logo span{color:#ff6600;}"
-                + ".sub{font-size:12px;color:#a5abb8;margin-top:4px;margin-bottom:14px;}"
+                + "body{margin:0;padding:18px;background:#08090b;color:#f2f2f2;font-family:system-ui,sans-serif;color-scheme:dark;}"
+                + ".logo{font-size:22px;font-weight:800;letter-spacing:0.5px;color:#f2f2f2;}"
+                + ".logo span{color:#ff6400;}"
+                + ".sub{font-size:12px;color:#abb2be;margin-top:4px;margin-bottom:14px;}"
                 + ".pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;}"
-                + ".pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;background:#0a0a0d;border:1px solid #1f1f26;color:#2ecc71;}"
-                + ".card{background:#0a0a0d;border:1px solid #1f1f26;border-radius:14px;padding:14px;margin-bottom:12px;}"
-                + ".lbl{font-size:11px;font-weight:700;color:#a5abb8;margin-bottom:8px;letter-spacing:0.5px;}"
+                + ".pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;background:#14171c;border:1px solid #2f343e;color:#7cedaa;}"
+                + ".card{background:#14171c;border:1px solid #2f343e;border-radius:10px;padding:14px;margin-bottom:12px;}"
+                + ".lbl{font-size:11px;font-weight:700;color:#abb2be;margin-bottom:8px;letter-spacing:0.5px;}"
                 + ".search{display:flex;gap:8px;}"
-                + "input{flex:1;padding:11px 12px;border-radius:10px;border:1px solid #1f1f26;background:#121216;color:#fff;font-size:14px;}"
-                + "button{padding:11px 16px;border-radius:10px;border:0;background:#ff6600;color:#fff;font-weight:700;font-size:14px;}"
+                + "input{flex:1;min-width:0;padding:11px 12px;border-radius:10px;border:1px solid #2f343e;background:#1b1f26;color:#f2f2f2;font-size:14px;}"
+                + "button{padding:11px 16px;border-radius:10px;border:0;background:#ff6400;color:#08090b;font-weight:700;font-size:14px;}"
                 + ".grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}"
-                + ".tile{display:block;text-decoration:none;background:#121216;border:1px solid #1f1f26;border-radius:10px;padding:12px;color:#fff;font-size:13px;font-weight:700;text-align:center;}"
-                + ".tile.accent{background:#ff6600;border-color:#ff6600;}"
-                + ".item{padding:8px 0;border-top:1px solid #2d3240;font-size:13px;}"
-                + ".muted{font-size:12px;color:#a5abb8;}"
+                + ".tile{display:block;text-decoration:none;background:#1b1f26;border:1px solid #2f343e;border-radius:10px;padding:12px;color:#f2f2f2;font-size:13px;font-weight:700;text-align:center;}"
+                + ".tile.accent{background:#ff6400;border-color:#ff6400;color:#08090b;}"
+                + ".item{padding:8px 0;border-top:1px solid #2f343e;font-size:13px;}"
+                + ".muted{font-size:12px;color:#abb2be;}"
                 + "</style></head><body>"
                 + "<div class='logo'>FORGE <span>SENTINEL</span> BROWSER</div>"
                 + "<div class='sub'>Mobile Hardened WebView · Anti-Redirect · 32-Segment Engine</div>"
@@ -559,6 +562,10 @@ public class BrowserActivity extends Activity {
         if (raw == null) return;
         String input = raw.trim();
         if (input.isEmpty()) return;
+        if (input.regionMatches(true, 0, "magnet:", 0, 7)) {
+            openDownloadManager("magnet:" + input.substring(7), "Magnet Link", "application/x-bittorrent");
+            return;
+        }
         String target;
         if (input.startsWith("http://") || input.startsWith("https://")) {
             target = input;
@@ -625,6 +632,7 @@ public class BrowserActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        webBrainCompanion.close();
         handler.removeCallbacksAndMessages(null);
         if (privateMode) {
             wipeBrowsingData();
