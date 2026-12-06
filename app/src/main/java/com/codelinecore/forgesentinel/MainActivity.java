@@ -290,7 +290,8 @@ public class MainActivity extends Activity {
         Button dlBtn = UiTheme.compactButton(this, "Downloads", () -> startActivity(new Intent(this, DownloadManagerActivity.class)));
         hdr.addView(dlBtn);
 
-        UiTheme.add(this, root, hdr, 10);
+        UiTheme.add(this, root, hdr, 2);
+        root.addView(UiTheme.divider(this));
     }
 
     private void buildTabBar(LinearLayout root) {
@@ -393,14 +394,26 @@ public class MainActivity extends Activity {
 
         UiTheme.add(this, pane, UiTheme.row2(this, batteryTile, thermalTile), 10);
 
-        // Quick-Launch Console Dock
-        UiTheme.add(this, pane, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
-                UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 6);
-        UiTheme.add(this, pane, UiTheme.row2(this,
-                UiTheme.secondaryButton(this, "FS Scanner →", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
-                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog)), 6);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)), 10);
+        // Strategic Command Dock
+        LinearLayout suiteCard = UiTheme.card(this);
+        LinearLayout suiteHdr = UiTheme.horizontal(this);
+        suiteHdr.addView(UiTheme.text(this, "FORGE SENTINEL SUITE", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        suiteHdr.addView(UiTheme.badge(this, "NATIVE", UiTheme.ORANGE));
+        UiTheme.add(this, suiteCard, suiteHdr, 8);
+
+        UiTheme.add(this, suiteCard,
+                UiTheme.primaryButton(this, "Boost: Clear Background Apps & Notifs", () -> clearBackgroundAndNotifications(true, true)), 8);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.secondaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
+                UiTheme.secondaryButton(this, "Downloads →", () -> startActivity(new Intent(this, DownloadManagerActivity.class)))), 6);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.secondaryButton(this, "FS Media →", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
+                UiTheme.secondaryButton(this, "FS Scanner →", () -> startActivity(new Intent(this, DocumentScannerActivity.class)))), 6);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "File Manager →", this::openFileManagerDialog),
+                UiTheme.compactButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY))), 0);
+        UiTheme.add(this, pane, suiteCard, 10);
 
         LinearLayout updateCard = UiTheme.card(this);
         LinearLayout updateHeader = UiTheme.horizontal(this);
@@ -500,7 +513,10 @@ public class MainActivity extends Activity {
                 12, UiTheme.TEXT_MUTED, false), 0);
         UiTheme.add(this, pane, ramCard, 10);
 
-        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Trim memory & rescan apps", this::optimizeMemoryAndRescan), 8);
+        UiTheme.add(this, pane, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Clear Background Apps", () -> clearBackgroundAndNotifications(true, false)),
+                UiTheme.primaryButton(this, "Clear Notifications", () -> clearBackgroundAndNotifications(false, true))), 8);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Trim memory & rescan apps", this::optimizeMemoryAndRescan), 8);
         UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Android All Apps settings",
                 () -> openSetting(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)), 10);
 
@@ -923,6 +939,91 @@ public class MainActivity extends Activity {
         refresh();
         scanAppsAndRender();
         Toast.makeText(this, "Memory trimmed & app list rescanned", Toast.LENGTH_SHORT).show();
+    }
+
+    private void clearBackgroundAndNotifications(boolean clearApps, boolean clearNotifs) {
+        updateExecutor.execute(() -> {
+            int killedCount = 0;
+            long freedBytes = 0L;
+
+            if (clearApps) {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                android.app.ActivityManager.MemoryInfo before = new android.app.ActivityManager.MemoryInfo();
+                if (am != null) {
+                    am.getMemoryInfo(before);
+                    List<android.content.pm.ApplicationInfo> apps = getPackageManager().getInstalledApplications(0);
+                    String selfPkg = getPackageName();
+                    for (android.content.pm.ApplicationInfo app : apps) {
+                        if (selfPkg.equals(app.packageName)) continue;
+                        if ((app.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+                        try {
+                            am.killBackgroundProcesses(app.packageName);
+                            killedCount++;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    System.gc();
+                    android.app.ActivityManager.MemoryInfo after = new android.app.ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(after);
+                    freedBytes = Math.max(0L, after.availMem - before.availMem);
+                }
+            }
+
+            int notifCleared = 0;
+            boolean needNotifAccess = false;
+            if (clearNotifs) {
+                try {
+                    android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nm != null) nm.cancelAll();
+                } catch (Exception ignored) {
+                }
+                if (SentinelNotificationListener.isConnected()) {
+                    notifCleared = SentinelNotificationListener.clearAllDeviceNotifications();
+                } else {
+                    needNotifAccess = true;
+                }
+            }
+
+            final int fKilled = killedCount;
+            final long fFreed = freedBytes;
+            final int fNotif = Math.max(0, notifCleared);
+            final boolean fNeedAccess = needNotifAccess;
+
+            handler.post(() -> {
+                refresh();
+                StringBuilder msg = new StringBuilder();
+                if (clearApps) {
+                    msg.append("Stopped background tasks across ").append(fKilled).append(" apps");
+                    if (fFreed > 0) {
+                        msg.append(" (freed ").append(MobileTools.formatSize(fFreed)).append(")");
+                    }
+                }
+                if (clearNotifs) {
+                    if (msg.length() > 0) msg.append("\n");
+                    if (!fNeedAccess) {
+                        msg.append("Cleared ").append(fNotif).append(" notification(s).");
+                    } else {
+                        msg.append("Grant Notification Access to clear notifications from other apps.");
+                    }
+                }
+                Toast.makeText(this, msg.toString(), Toast.LENGTH_LONG).show();
+
+                if (fNeedAccess) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Enable Notification Access")
+                            .setMessage("Android requires Notification Access for Forge Sentinel Mobile to clear notifications posted by other apps.")
+                            .setPositiveButton("Open Settings", (d, w) -> {
+                                try {
+                                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                                } catch (Exception ex) {
+                                    Toast.makeText(this, "Could not open Notification Access settings", Toast.LENGTH_SHORT).show();
+                                }
+                            })
+                            .setNegativeButton("Later", null)
+                            .show();
+                }
+            });
+        });
     }
 
     private void scanAppsAndRender() {

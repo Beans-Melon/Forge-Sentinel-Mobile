@@ -86,7 +86,8 @@ public class FileManagerActivity extends Activity {
         LinearLayout storageRow = UiTheme.horizontal(this);
         storageRow.setGravity(android.view.Gravity.END);
         storageRow.addView(storageBadge);
-        UiTheme.add(this, root, storageRow, 8);
+        UiTheme.add(this, root, storageRow, 2);
+        root.addView(UiTheme.divider(this));
 
         // Quick-Jump Storage Chips
         HorizontalScrollView chipsScroll = new HorizontalScrollView(this);

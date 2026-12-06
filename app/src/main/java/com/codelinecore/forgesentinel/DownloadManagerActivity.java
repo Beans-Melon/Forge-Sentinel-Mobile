@@ -110,7 +110,9 @@ public class DownloadManagerActivity extends Activity {
         TextView title = UiTheme.text(this, "Downloads", 18, UiTheme.TEXT_PRIMARY, true);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         topBar.addView(title, tLp);
-        UiTheme.add(this, root, topBar, 10);
+        topBar.addView(UiTheme.badge(this, "FS ENGINE", UiTheme.ORANGE));
+        UiTheme.add(this, root, topBar, 2);
+        root.addView(UiTheme.divider(this));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);

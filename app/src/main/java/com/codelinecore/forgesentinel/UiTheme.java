@@ -18,18 +18,18 @@ import android.widget.TextView;
  * Shared visual tokens, card containers, and 3-tier button hierarchy for Forge Sentinel Mobile.
  */
 final class UiTheme {
-    // Windows Forge Sentinel v0.98 Theme and UiDesign colors.
-    static final int BG = 0xFF08090B;
-    static final int CARD = 0xFF14171C;
-    static final int CARD_ALT = 0xFF1B1F26;
-    static final int BORDER = 0xFF2F343E;
+    // Pure-black AMOLED Forge Sentinel brand design tokens
+    static final int BG = 0xFF000000;
+    static final int CARD = 0xFF0A0B0F;
+    static final int CARD_ALT = 0xFF12141B;
+    static final int BORDER = 0xFF1E222D;
     static final int SELECTION = 0xFF402514;
-    static final int TEXT_PRIMARY = 0xFFF2F2F2;
-    static final int TEXT_MUTED = 0xFFABB2BE;
-    static final int ORANGE = 0xFFFF6400;
-    static final int GREEN = 0xFF7CEDAA;
-    static final int AMBER = 0xFFFFB54D;
-    static final int RED = 0xFFFF7D8B;
+    static final int TEXT_PRIMARY = 0xFFF4F6FA;
+    static final int TEXT_MUTED = 0xFF8B93A4;
+    static final int ORANGE = 0xFFFF6600;
+    static final int GREEN = 0xFF2ECC71;
+    static final int AMBER = 0xFFF39C12;
+    static final int RED = 0xFFE74C3C;
 
     private UiTheme() {}
 
@@ -75,9 +75,21 @@ final class UiTheme {
     }
 
     static TextView sectionTitle(Context ctx, String s) {
-        TextView t = text(ctx, s, 19, TEXT_PRIMARY, true);
+        TextView t = text(ctx, s.toUpperCase(java.util.Locale.US), 11, TEXT_MUTED, true);
+        t.setLetterSpacing(0.08f);
         t.setPadding(0, dp(ctx, 4), 0, 0);
         return t;
+    }
+
+    static View divider(Context ctx) {
+        View v = new View(ctx);
+        v.setBackgroundColor(BORDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(ctx, 1)));
+        lp.topMargin = dp(ctx, 6);
+        lp.bottomMargin = dp(ctx, 8);
+        v.setLayoutParams(lp);
+        return v;
     }
 
     static TextView badge(Context ctx, String label, int color) {
