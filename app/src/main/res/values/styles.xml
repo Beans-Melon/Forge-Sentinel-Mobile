@@ -1,9 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.ForgeSentinel" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/fs_black</item>
-        <item name="android:colorBackground">@color/fs_black</item>
-        <item name="android:statusBarColor">@color/fs_black</item>
-        <item name="android:navigationBarColor">@color/fs_black</item>
+        <item name="android:windowBackground">@color/fs_background</item>
+        <item name="android:colorBackground">@color/fs_background</item>
+        <item name="android:colorBackgroundFloating">@color/fs_panel</item>
+        <item name="android:statusBarColor">@color/fs_background</item>
+        <item name="android:navigationBarColor">@color/fs_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/fs_orange</item>
+        <item name="android:colorControlNormal">@color/fs_muted</item>
+        <item name="android:colorControlActivated">@color/fs_orange</item>
+        <item name="android:textColorPrimary">@color/fs_text</item>
+        <item name="android:textColorSecondary">@color/fs_muted</item>
+        <item name="android:scrollbarThumbVertical">@drawable/fs_scrollbar_thumb</item>
+        <item name="android:scrollbarThumbHorizontal">@drawable/fs_scrollbar_thumb</item>
+        <item name="android:alertDialogTheme">@style/Theme.ForgeSentinel.Dialog</item>
+    </style>
+
+    <style name="Theme.ForgeSentinel.Dialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorBackgroundFloating">@color/fs_panel</item>
+        <item name="android:colorAccent">@color/fs_orange</item>
+        <item name="android:colorControlNormal">@color/fs_muted</item>
+        <item name="android:colorControlActivated">@color/fs_orange</item>
+        <item name="android:textColorPrimary">@color/fs_text</item>
+        <item name="android:textColorSecondary">@color/fs_muted</item>
     </style>
 </resources>

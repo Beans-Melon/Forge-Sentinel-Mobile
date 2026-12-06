@@ -28,7 +28,6 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -214,24 +213,15 @@ public class MainActivity extends Activity {
 
         LinearLayout root = UiTheme.vertical(this);
         rootContentView = root;
-        int padH = UiTheme.dp(this, 18);
-        int padTop = UiTheme.dp(this, 16);
-        int padBottom = UiTheme.dp(this, 24);
-        root.setPadding(padH, padTop, padH, padBottom);
-
-        if (Build.VERSION.SDK_INT >= 35) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
-                v.setPadding(padH + sys.left, padTop + sys.top, padH + sys.right, padBottom + sys.bottom);
-                return insets;
-            });
-        }
-
-        scroll.addView(root);
-        setContentView(scroll);
+        UiTheme.insetRoot(root, 16, 12, 16);
 
         buildHeader(root);
         buildTabBar(root);
+        LinearLayout body = UiTheme.vertical(this);
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(root);
 
         overviewPane = UiTheme.vertical(this);
         optimizePane = UiTheme.vertical(this);
@@ -247,19 +237,17 @@ public class MainActivity extends Activity {
         buildSecurityPane(securityPane);
         buildHardwarePane(hardwarePane);
 
-        UiTheme.add(this, root, overviewPane, 8);
-        UiTheme.add(this, root, optimizePane, 8);
-        UiTheme.add(this, root, backupPane, 8);
-        UiTheme.add(this, root, toolsPane, 8);
-        UiTheme.add(this, root, securityPane, 8);
-        UiTheme.add(this, root, hardwarePane, 8);
+        UiTheme.add(this, body, overviewPane, 8);
+        UiTheme.add(this, body, optimizePane, 8);
+        UiTheme.add(this, body, backupPane, 8);
+        UiTheme.add(this, body, toolsPane, 8);
+        UiTheme.add(this, body, securityPane, 8);
+        UiTheme.add(this, body, hardwarePane, 8);
 
         statusText = UiTheme.text(this, "Live readings • Updated while open", 12, UiTheme.TEXT_MUTED, false);
-        UiTheme.add(this, root, statusText, 8);
-        UiTheme.add(this, root,
-                UiTheme.text(this, "CodeLineCore  |  Local diagnostics only\nNo root access. No network permissions. No data uploaded.",
-                        12, UiTheme.TEXT_MUTED, false),
-                0);
+        UiTheme.add(this, body, statusText, 8);
+        UiTheme.add(this, body, UiTheme.text(this, "CodeLineCore",
+                12, UiTheme.TEXT_MUTED, false), 0);
 
         selectTab(Tab.OVERVIEW);
         refresh();
@@ -274,7 +262,7 @@ public class MainActivity extends Activity {
             rootContentView.setVisibility(View.INVISIBLE);
             promptBiometricUnlock(false);
         } else {
-            runStartupSetupIfNeeded();
+            ReleaseNotes.showAfterUpdate(this, this::runStartupSetupIfNeeded);
         }
         if (BackupConfig.isAutoTransferEnabled(this)
                 && BackupConfig.getDestinationType(this) != BackupConfig.DestinationType.NONE) {
@@ -334,14 +322,9 @@ public class MainActivity extends Activity {
     }
 
     private Button createTabButton(String label, Runnable onClick) {
-        Button b = new Button(this);
-        b.setAllCaps(false);
-        b.setText(label);
-        b.setTextSize(11);
+        Button b = UiTheme.compactButton(this, label, onClick);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setStateListAnimator(null);
-        b.setPadding(0, UiTheme.dp(this, 6), 0, UiTheme.dp(this, 6));
-        b.setOnClickListener(v -> onClick.run());
+        b.setPadding(UiTheme.dp(this, 3), 0, UiTheme.dp(this, 3), 0);
         return b;
     }
 
@@ -354,6 +337,10 @@ public class MainActivity extends Activity {
 
     private void selectTab(Tab tab) {
         currentTab = tab;
+        if (overviewPane.getParent() instanceof LinearLayout body
+                && body.getParent() instanceof ScrollView scroll) {
+            scroll.scrollTo(0, 0);
+        }
         overviewPane.setVisibility(tab == Tab.OVERVIEW ? View.VISIBLE : View.GONE);
         optimizePane.setVisibility(tab == Tab.OPTIMIZE ? View.VISIBLE : View.GONE);
         backupPane.setVisibility(tab == Tab.BACKUP ? View.VISIBLE : View.GONE);
@@ -378,10 +365,7 @@ public class MainActivity extends Activity {
     }
 
     private void styleTabButton(Button b, boolean selected) {
-        b.setTextColor(selected ? Color.WHITE : UiTheme.TEXT_MUTED);
-        b.setBackground(selected
-                ? UiTheme.rounded(UiTheme.ORANGE, 8, this)
-                : UiTheme.rounded(Color.TRANSPARENT, 8, this));
+        UiTheme.styleSelection(b, selected);
     }
 
     private void buildOverviewPane(LinearLayout pane) {
@@ -632,6 +616,8 @@ public class MainActivity extends Activity {
 
     private void buildToolsPane(LinearLayout pane) {
         UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Sentinel Tools"), 10);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "What’s New?",
+                () -> ReleaseNotes.showHistory(this)), 10);
 
         LinearLayout fmCard = UiTheme.card(this);
         UiTheme.add(this, fmCard, UiTheme.text(this, "FULL-SCREEN FILE MANAGER & MEDIA PLAYER", 12, UiTheme.TEXT_MUTED, true), 6);
@@ -1420,7 +1406,7 @@ public class MainActivity extends Activity {
         if (updateActionBtn != null) {
             updateActionBtn.setScaleX(1.0f);
             updateActionBtn.setScaleY(1.0f);
-            updateActionBtn.setBackground(UiTheme.rounded(UiTheme.ORANGE, 12, this));
+            updateActionBtn.setBackground(UiTheme.rounded(UiTheme.ORANGE, 8, this));
         }
     }
 
@@ -2204,6 +2190,8 @@ public class MainActivity extends Activity {
                     }
                     if (testOnly) {
                         Toast.makeText(MainActivity.this, "Biometric verification succeeded", Toast.LENGTH_SHORT).show();
+                    } else {
+                        ReleaseNotes.showAfterUpdate(MainActivity.this, null);
                     }
                 });
             }
@@ -2480,6 +2468,7 @@ public class MainActivity extends Activity {
                         IntruderConfig.setLockdownActive(this, false);
                         if (rootContentView != null) rootContentView.setVisibility(View.VISIBLE);
                         Toast.makeText(this, "Lockdown cleared", Toast.LENGTH_SHORT).show();
+                        ReleaseNotes.showAfterUpdate(this, null);
                     } else {
                         Toast.makeText(this, "Incorrect password", Toast.LENGTH_SHORT).show();
                         promptEmergencyPasswordUnlock();

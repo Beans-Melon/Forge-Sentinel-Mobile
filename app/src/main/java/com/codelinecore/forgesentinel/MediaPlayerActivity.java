@@ -32,6 +32,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -160,6 +161,7 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
     private void buildUi() {
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
+        UiTheme.insetRoot(root, 0, 0, 0);
 
         // Top bar
         topBar = UiTheme.vertical(this);
@@ -172,7 +174,8 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
 
         Button backBtn = UiTheme.compactButton(this, "←", this::finish);
         LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
-                UiTheme.dp(this, 46), UiTheme.dp(this, 36));
+                UiTheme.dp(this, 48), UiTheme.dp(this, 48));
+        backBtn.setContentDescription("Back");
         backLp.rightMargin = UiTheme.dp(this, 8);
         headerRow.addView(backBtn, backLp);
         headerRow.addView(UiTheme.brandIcon(this, 26));
@@ -229,7 +232,7 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
         audioOverlay = UiTheme.vertical(this);
         audioOverlay.setGravity(Gravity.CENTER);
         audioOverlay.setPadding(UiTheme.dp(this, 24), UiTheme.dp(this, 24), UiTheme.dp(this, 24), UiTheme.dp(this, 24));
-        audioOverlay.setBackgroundColor(Color.parseColor("#CC0D0E12"));
+        audioOverlay.setBackgroundColor(UiTheme.withAlpha(UiTheme.CARD, 0xCC));
 
         TextView iconLabel = UiTheme.text(this, "FS MEDIA", 22, UiTheme.ORANGE, true);
         iconLabel.setGravity(Gravity.CENTER);
@@ -333,31 +336,28 @@ public class MediaPlayerActivity extends Activity implements SurfaceHolder.Callb
         addWeightedButton(transportRow, stopBtn, 0);
         UiTheme.add(this, controlsPanel, transportRow, 8);
 
-        // VLC-style enhancement row 1
-        LinearLayout proRow1 = UiTheme.horizontal(this);
+        // Keep optional controls in one scrollable row so the video retains space.
+        LinearLayout moreControls = UiTheme.horizontal(this);
         speedBtn = UiTheme.compactButton(this, "1.0x", this::cycleSpeed);
         aspectBtn = UiTheme.compactButton(this, "Fit", this::cycleAspectRatio);
         Button tracksBtn = UiTheme.compactButton(this, "Tracks", this::showTracksDialog);
         loopBtn = UiTheme.compactButton(this, "Loop: Off", this::cycleLoopMode);
-        addWeightedButton(proRow1, speedBtn, 4);
-        addWeightedButton(proRow1, aspectBtn, 4);
-        addWeightedButton(proRow1, tracksBtn, 4);
-        addWeightedButton(proRow1, loopBtn, 0);
-        UiTheme.add(this, controlsPanel, proRow1, 6);
-
-        // VLC-style enhancement row 2
-        LinearLayout proRow2 = UiTheme.horizontal(this);
         boostBtn = UiTheme.compactButton(this, "Boost 0dB", this::cycleBoost);
         Button brightBtn = UiTheme.compactButton(this, "Bright", this::adjustBrightnessDialog);
         Button volBtn = UiTheme.compactButton(this, "Volume", this::adjustVolumeDialog);
         bgAudioBtn = UiTheme.compactButton(this, "BG: Off", this::toggleBackgroundAudio);
         sleepBtn = UiTheme.compactButton(this, "Sleep: Off", this::cycleSleepTimer);
-        addWeightedButton(proRow2, boostBtn, 4);
-        addWeightedButton(proRow2, brightBtn, 4);
-        addWeightedButton(proRow2, volBtn, 4);
-        addWeightedButton(proRow2, bgAudioBtn, 4);
-        addWeightedButton(proRow2, sleepBtn, 0);
-        UiTheme.add(this, controlsPanel, proRow2, 0);
+        Button[] optionalControls = {speedBtn, aspectBtn, tracksBtn, loopBtn, boostBtn,
+                brightBtn, volBtn, bgAudioBtn, sleepBtn};
+        for (Button button : optionalControls) {
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cell.rightMargin = UiTheme.dp(this, 4);
+            moreControls.addView(button, cell);
+        }
+        HorizontalScrollView controlsScroll = new HorizontalScrollView(this);
+        controlsScroll.addView(moreControls);
+        UiTheme.add(this, controlsPanel, controlsScroll, 0);
 
         root.addView(controlsPanel, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));

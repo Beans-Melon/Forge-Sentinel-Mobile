@@ -125,6 +125,11 @@ def overview(package, name):
                     return False
         for node in nodes:
             label = node.get("text", "")
+            if (label.casefold() == "done" and node.get("resource-id") == "android:id/button1"
+                    and node.get("package") == package
+                    and any(item.get("text") == "What’s New?" for item in nodes)):
+                tap(node)
+                return False
             if label.casefold() == "skip for now" or (
                 "permissioncontroller" in node.get("package", "")
                 and label.casefold() in ("don't allow", "don’t allow")

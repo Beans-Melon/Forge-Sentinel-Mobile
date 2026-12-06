@@ -50,6 +50,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".FsTubeActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".DownloadManagerActivity"
             android:exported="false" />
 

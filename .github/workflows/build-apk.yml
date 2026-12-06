@@ -33,6 +33,24 @@ jobs:
         with:
           name: Forge-Sentinel-Mobile-v${{ steps.ver.outputs.version }}-debug
           path: app/build/outputs/apk/debug/Forge-Sentinel-Mobile-v*-debug.apk
+      - name: Build the owner-signing candidate
+        if: github.event_name == 'workflow_dispatch'
+        run: gradle :app:assembleRelease --no-daemon
+      - name: Package the unsigned APK and checksum
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p owner-signing
+          cp "app/build/outputs/apk/release/Forge-Sentinel-Mobile-v$VERSION-release.apk" "owner-signing/Forge-Sentinel-Mobile-v$VERSION-UNSIGNED.apk"
+          cd owner-signing
+          sha256sum -- *.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: Forge-Sentinel-Mobile-v${{ steps.ver.outputs.version }}-owner-signing
+          path: owner-signing/
+          if-no-files-found: error
 
   android-release-smoke:
     if: github.event_name == 'workflow_dispatch'
