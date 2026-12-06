@@ -1,6 +1,11 @@
 package com.codelinecore.forgesentinel;
 
-import com.sun.net.httpserver.HttpServer;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -36,63 +41,24 @@ public final class SegmentedDownloaderHostTest {
 
     public static void main(String[] args) throws Exception {
         new Random(127).nextBytes(DATA);
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ServerSocket server = new ServerSocket();
+        server.bind(new InetSocketAddress("127.0.0.1", 0));
         AtomicBoolean disconnected = new AtomicBoolean();
         AtomicBoolean resumedPartialRange = new AtomicBoolean();
         var fixtureThreads = Executors.newCachedThreadPool();
-        server.setExecutor(fixtureThreads);
-        server.createContext("/", exchange -> {
-            try {
-                String type = exchange.getRequestURI().getPath();
-                String range = exchange.getRequestHeaders().getFirst("Range");
-                exchange.getResponseHeaders().set("ETag", ETAG);
-                exchange.getResponseHeaders().set("Accept-Ranges", "bytes");
-                exchange.getResponseHeaders().set("Content-Type",
-                        type.equals("/html") ? "text/html" : "application/octet-stream");
-                if (exchange.getRequestMethod().equals("HEAD")) {
-                    exchange.getResponseHeaders().set("Content-Length", Integer.toString(DATA.length));
-                    exchange.sendResponseHeaders(200, -1);
-                } else if (range == null || type.equals("/ignore-range")) {
-                    exchange.sendResponseHeaders(200, type.equals("/unknown") ? 0 : DATA.length);
-                    exchange.getResponseBody().write(DATA);
-                } else {
-                    String[] boundaries = range.substring(6).split("-");
-                    int start = Integer.parseInt(boundaries[0]);
-                    int end = Integer.parseInt(boundaries[1]);
-                    if (type.equals("/bad-range")) end--;
-                    int size = end - start + 1;
-                    exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + DATA.length);
-                    boolean resumeTest = type.equals("/resume");
-                    boolean drop = resumeTest && start == 0 && disconnected.compareAndSet(false, true);
-                    if (resumeTest && start == 4096) resumedPartialRange.set(true);
-                    if (drop || type.equals("/short")) exchange.getResponseHeaders().set("Connection", "close");
-                    exchange.sendResponseHeaders(206, size);
-                    if (drop) {
-                        exchange.getResponseBody().write(DATA, start, 4096);
-                        exchange.getResponseBody().flush();
-                    } else if (resumeTest) {
-                        for (int sent = 0; sent < size;) {
-                            int count = Math.min(512, size - sent);
-                            exchange.getResponseBody().write(DATA, start + sent, count);
-                            exchange.getResponseBody().flush();
-                            sent += count;
-                            try { Thread.sleep(25); } catch (InterruptedException stop) {
-                                Thread.currentThread().interrupt();
-                                return;
-                            }
-                        }
-                    } else {
-                        exchange.getResponseBody().write(DATA, start, type.equals("/short") ? size - 1 : size);
-                    }
+        fixtureThreads.execute(() -> {
+            while (!server.isClosed()) {
+                try {
+                    Socket client = server.accept();
+                    fixtureThreads.execute(() -> serve(client, disconnected, resumedPartialRange));
+                } catch (IOException e) {
+                    if (!server.isClosed()) throw new IllegalStateException(e);
                 }
-            } finally {
-                exchange.close();
             }
         });
-        server.start();
         File stage = File.createTempFile("fs-host-test-", ".part");
         try {
-            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String base = "http://127.0.0.1:" + server.getLocalPort();
             Class<?> sourceType = Class.forName(SegmentedDownloader.class.getName() + "$Source");
             Class<?> probeType = Class.forName(SegmentedDownloader.class.getName() + "$Probe");
             var sourceCtor = sourceType.getDeclaredConstructor(URI.class, String.class, String.class);
@@ -168,9 +134,64 @@ public final class SegmentedDownloaderHostTest {
             check(!DownloadSource.sameOrigin(URI.create("https://example.com"), URI.create("https://example.com:8443")), "non-default port changes origin");
             System.out.println("PASS segmented transfers, single-stream fallback, response rejection, media routing and progress.");
         } finally {
-            server.stop(0);
+            server.close();
             fixtureThreads.shutdownNow();
             Files.deleteIfExists(stage.toPath());
+        }
+    }
+
+    private static void serve(Socket client, AtomicBoolean disconnected, AtomicBoolean resumedPartialRange) {
+        try (client) {
+            client.setSoTimeout(3000);
+            BufferedReader input = new BufferedReader(new InputStreamReader(client.getInputStream(),
+                    StandardCharsets.US_ASCII));
+            String request = input.readLine();
+            if (request == null) return;
+            String[] fields = request.split(" ");
+            if (fields.length != 3) return;
+            String type = fields[1];
+            String range = null;
+            String header;
+            while ((header = input.readLine()) != null && !header.isEmpty()) {
+                if (header.regionMatches(true, 0, "Range: bytes=", 0, 13)) range = header.substring(13);
+            }
+            boolean head = fields[0].equals("HEAD");
+            boolean partial = !head && range != null && !type.equals("/ignore-range");
+            int start = 0, end = DATA.length - 1;
+            if (partial) {
+                String[] boundaries = range.split("-");
+                start = Integer.parseInt(boundaries[0]);
+                end = Integer.parseInt(boundaries[1]);
+                if (type.equals("/bad-range")) end--;
+            }
+            int size = end - start + 1;
+            String response = "HTTP/1.1 " + (partial ? "206 Partial Content" : "200 OK")
+                    + "\r\nConnection: close\r\nAccept-Ranges: bytes\r\nETag: " + ETAG
+                    + "\r\nContent-Type: " + (type.equals("/html") ? "text/html" : "application/octet-stream")
+                    + "\r\n";
+            if (partial) response += "Content-Range: bytes " + start + "-" + end + "/" + DATA.length + "\r\n";
+            if (!type.equals("/unknown")) response += "Content-Length: " + size + "\r\n";
+            OutputStream out = client.getOutputStream();
+            out.write((response + "\r\n").getBytes(StandardCharsets.US_ASCII));
+            if (head) return;
+            boolean resumeTest = type.equals("/resume");
+            if (resumeTest && start == 4096) resumedPartialRange.set(true);
+            if (resumeTest && start == 0 && disconnected.compareAndSet(false, true)) {
+                out.write(DATA, start, 4096);
+            } else if (resumeTest) {
+                for (int sent = 0; sent < size;) {
+                    int count = Math.min(512, size - sent);
+                    out.write(DATA, start + sent, count);
+                    sent += count;
+                    Thread.sleep(25);
+                }
+            } else {
+                out.write(DATA, start, type.equals("/short") ? size - 1 : size);
+            }
+        } catch (IOException ignored) {
+            // The client may cancel or reject an intentionally invalid response.
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
         }
     }
 
