@@ -12,17 +12,29 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PointF;
 import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
 import android.graphics.pdf.PdfDocument;
+import android.hardware.camera2.CameraCaptureSession;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
+import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.Image;
+import android.media.ImageReader;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.print.PageRange;
@@ -31,11 +43,15 @@ import android.print.PrintDocumentAdapter;
 import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.util.Size;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -43,22 +59,24 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * FS Scanner — CamScanner-inspired document & ID card scanner for Forge Sentinel Mobile.
- * Supports camera capture, multi-image import, Magic Color / B&W / Grayscale filters,
- * rotation, margin cropping, e-signature stamping, ID Card front+back merge,
- * multi-page PDF/JPG export, system printing, and instant sharing.
+ * FS Scanner — CamScanner-inspired Document & ID Card Scanner for Forge Sentinel Mobile.
+ * Combines live Camera2 preview with real-time edge detection & green quadrilateral overlay,
+ * 4-point perspective warp (auto & manual corners), Flash/Torch, DIN/ANSI aspect ratios,
+ * Adaptive B&W thresholding, Magic Color, Grayscale, E-Signature, ID Card merge, PDF/JPG, Print & Share.
  */
 public class DocumentScannerActivity extends Activity {
 
@@ -70,11 +88,21 @@ public class DocumentScannerActivity extends Activity {
     private enum FilterMode {
         ORIGINAL("Original"),
         MAGIC_COLOR("Magic Color"),
-        BW("B&W Scan"),
+        BW("B&W Adaptive"),
         GRAYSCALE("Grayscale");
 
         final String label;
         FilterMode(String label) { this.label = label; }
+    }
+
+    private enum AspectMode {
+        AUTO("Ratio: Auto", DocumentPerspective.RATIO_NONE),
+        DIN("Ratio: DIN A4", DocumentPerspective.RATIO_DIN),
+        ANSI("Ratio: ANSI", DocumentPerspective.RATIO_ANSI);
+
+        final String label;
+        final float ratio;
+        AspectMode(String label, float ratio) { this.label = label; this.ratio = ratio; }
     }
 
     private static final class ScanPage {
@@ -105,17 +133,24 @@ public class DocumentScannerActivity extends Activity {
             Bitmap cropped = Bitmap.createBitmap(base, left, top, right - left, bottom - top);
             if (base != raw) base.recycle();
 
-            Bitmap out = Bitmap.createBitmap(cropped.getWidth(), cropped.getHeight(), Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(out);
-            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            ColorMatrix cm = buildColorMatrix(filter);
-            if (cm != null) {
-                paint.setColorFilter(new ColorMatrixColorFilter(cm));
+            Bitmap out;
+            if (filter == FilterMode.BW) {
+                out = DocumentPerspective.toAdaptiveBw(cropped);
+                cropped.recycle();
+            } else {
+                out = Bitmap.createBitmap(cropped.getWidth(), cropped.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(out);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                ColorMatrix cm = buildColorMatrix(filter);
+                if (cm != null) {
+                    paint.setColorFilter(new ColorMatrixColorFilter(cm));
+                }
+                canvas.drawBitmap(cropped, 0, 0, paint);
+                cropped.recycle();
             }
-            canvas.drawBitmap(cropped, 0, 0, paint);
-            cropped.recycle();
 
             if (signatureOverlay != null) {
+                Canvas canvas = new Canvas(out);
                 int sigW = Math.max(80, out.getWidth() / 3);
                 int sigH = Math.max(40, (sigW * signatureOverlay.getHeight()) / Math.max(1, signatureOverlay.getWidth()));
                 int sx = out.getWidth() - sigW - Math.max(16, out.getWidth() / 20);
@@ -143,16 +178,36 @@ public class DocumentScannerActivity extends Activity {
     private final List<ScanPage> pages = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean analyzingFrame = new AtomicBoolean(false);
+    private final AtomicBoolean captureRequested = new AtomicBoolean(false);
 
     private int currentIndex = -1;
     private boolean idCardMode = false;
+    private boolean liveCameraActive = false;
+    private boolean flashOn = false;
+    private boolean cornerAdjustMode = false;
+    private AspectMode aspectMode = AspectMode.DIN;
     private String pendingCameraFileName;
 
+    private CameraDevice cameraDevice;
+    private CameraCaptureSession captureSession;
+    private ImageReader imageReader;
+    private HandlerThread cameraThread;
+    private Handler cameraHandler;
+    private volatile PointF[] lastDetectedCorners;
+    private long lastAnalyzeMs = 0L;
+
+    private TextureView cameraTexture;
+    private DocumentOverlayView overlayView;
     private ImageView previewImage;
     private TextView emptyHint;
     private TextView pageStatusText;
+    private Button liveCamBtn;
+    private Button flashBtn;
+    private Button ratioBtn;
     private Button modeBtn;
     private Button filterBtn;
+    private Button cornersBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -166,52 +221,86 @@ public class DocumentScannerActivity extends Activity {
     private void buildUi() {
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
-        int pad = UiTheme.dp(this, 12);
+        int pad = UiTheme.dp(this, 10);
         root.setPadding(pad, pad, pad, pad);
 
         // Top Bar
         LinearLayout topBar = UiTheme.horizontal(this);
         topBar.addView(UiTheme.compactButton(this, "← Back", this::finish));
-        topBar.addView(UiTheme.brandIcon(this, 26));
-        TextView title = UiTheme.text(this, " FS Scanner", 17, UiTheme.TEXT_PRIMARY, true);
+        topBar.addView(UiTheme.brandIcon(this, 24));
+        TextView title = UiTheme.text(this, " FS Scanner", 16, UiTheme.TEXT_PRIMARY, true);
         topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         modeBtn = UiTheme.compactButton(this, "Mode: Doc", this::toggleMode);
         topBar.addView(modeBtn);
-        UiTheme.add(this, root, topBar, 10);
+        UiTheme.add(this, root, topBar, 8);
 
-        // Capture & Import Row
+        // Capture & Live Camera Controls Row
         LinearLayout captureRow = UiTheme.horizontal(this);
-        addWeighted(captureRow, UiTheme.primaryButton(this, "Camera Scan", this::startCameraCapture), 6);
-        addWeighted(captureRow, UiTheme.secondaryButton(this, "Import Photos", this::startImageImport), 6);
+        liveCamBtn = UiTheme.primaryButton(this, "Live Cam", this::onLiveCamClick);
+        addWeighted(captureRow, liveCamBtn, 4);
+        addWeighted(captureRow, UiTheme.secondaryButton(this, "Sys Cam", this::startSystemCameraCapture), 4);
+        addWeighted(captureRow, UiTheme.secondaryButton(this, "Import", this::startImageImport), 4);
         addWeighted(captureRow, UiTheme.compactButton(this, "ID Merge", this::mergeIdCardPages), 0);
-        UiTheme.add(this, root, captureRow, 8);
+        UiTheme.add(this, root, captureRow, 6);
 
-        // Preview Stage
-        LinearLayout stage = UiTheme.card(this);
-        stage.setGravity(Gravity.CENTER);
+        // Flash & Aspect Ratio Row
+        LinearLayout camOptRow = UiTheme.horizontal(this);
+        flashBtn = UiTheme.compactButton(this, "Flash: Off", this::toggleFlash);
+        ratioBtn = UiTheme.compactButton(this, aspectMode.label, this::cycleAspectRatio);
+        cornersBtn = UiTheme.compactButton(this, "Corners", this::toggleCornerAdjust);
+        addWeighted(camOptRow, flashBtn, 4);
+        addWeighted(camOptRow, ratioBtn, 4);
+        addWeighted(camOptRow, cornersBtn, 0);
+        UiTheme.add(this, root, camOptRow, 8);
+
+        // Stage: Live TextureView + Preview ImageView + DocumentOverlayView
+        FrameLayout stage = new FrameLayout(this);
+        stage.setBackgroundColor(Color.BLACK);
+
+        cameraTexture = new TextureView(this);
+        cameraTexture.setVisibility(View.GONE);
+        cameraTexture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
+                if (liveCameraActive) openCamera2();
+            }
+            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {}
+            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) { return true; }
+            @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
+        });
+        stage.addView(cameraTexture, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         previewImage = new ImageView(this);
         previewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         previewImage.setBackgroundColor(Color.BLACK);
-        stage.addView(previewImage, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        stage.addView(previewImage, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        overlayView = new DocumentOverlayView(this);
+        stage.addView(overlayView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         emptyHint = UiTheme.text(this,
-                "Tap Camera Scan or Import Photos to scan documents, receipts, or ID cards.\nSupports Magic Color, B&W, Crop, Rotate, E-Signature, PDF & Print.",
+                "Tap Live Cam for real-time edge detection + green overlay & perspective warp,\nor Import Photos to enhance, sign, print, and export multi-page PDF.",
                 13, UiTheme.TEXT_MUTED, false);
         emptyHint.setGravity(Gravity.CENTER);
-        stage.addView(emptyHint);
+        int hp = UiTheme.dp(this, 18);
+        emptyHint.setPadding(hp, hp, hp, hp);
+        stage.addView(emptyHint, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         root.addView(stage, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Page Navigation Bar
         LinearLayout navRow = UiTheme.horizontal(this);
-        navRow.setPadding(0, UiTheme.dp(this, 8), 0, UiTheme.dp(this, 6));
-        addWeighted(navRow, UiTheme.compactButton(this, "← Prev", () -> moveSelection(-1)), 6);
+        navRow.setPadding(0, UiTheme.dp(this, 6), 0, UiTheme.dp(this, 6));
+        addWeighted(navRow, UiTheme.compactButton(this, "← Prev", () -> moveSelection(-1)), 4);
         pageStatusText = UiTheme.text(this, "No pages", 12, UiTheme.TEXT_PRIMARY, true);
         pageStatusText.setGravity(Gravity.CENTER);
         navRow.addView(pageStatusText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f));
-        addWeighted(navRow, UiTheme.compactButton(this, "Next →", () -> moveSelection(1)), 6);
+        addWeighted(navRow, UiTheme.compactButton(this, "Next →", () -> moveSelection(1)), 4);
         addWeighted(navRow, UiTheme.compactButton(this, "Remove", this::removeCurrentPage), 0);
         UiTheme.add(this, root, navRow, 6);
 
@@ -241,6 +330,290 @@ public class DocumentScannerActivity extends Activity {
         row.addView(v, lp);
     }
 
+    private void onLiveCamClick() {
+        if (!liveCameraActive) {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_PERM_CAMERA);
+                return;
+            }
+            startLiveCamera();
+        } else {
+            // Capture current frame and warp perspective
+            captureRequested.set(true);
+            Toast.makeText(this, "Capturing & transforming document…", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startLiveCamera() {
+        liveCameraActive = true;
+        cornerAdjustMode = false;
+        cornersBtn.setText("Corners");
+        overlayView.setInteractive(false);
+        overlayView.setCorners(null);
+        previewImage.setVisibility(View.GONE);
+        emptyHint.setVisibility(View.GONE);
+        cameraTexture.setVisibility(View.VISIBLE);
+        liveCamBtn.setText("Capture");
+        pageStatusText.setText("Point at document…");
+
+        startCameraThread();
+        if (cameraTexture.isAvailable()) {
+            openCamera2();
+        }
+    }
+
+    private void stopLiveCamera() {
+        liveCameraActive = false;
+        liveCamBtn.setText("Live Cam");
+        cameraTexture.setVisibility(View.GONE);
+        overlayView.setCorners(null);
+        closeCamera2();
+        stopCameraThread();
+    }
+
+    private void startCameraThread() {
+        if (cameraThread == null) {
+            cameraThread = new HandlerThread("FS_Scanner_Cam");
+            cameraThread.start();
+            cameraHandler = new Handler(cameraThread.getLooper());
+        }
+    }
+
+    private void stopCameraThread() {
+        if (cameraThread != null) {
+            cameraThread.quitSafely();
+            try { cameraThread.join(300); } catch (InterruptedException ignored) {}
+            cameraThread = null;
+            cameraHandler = null;
+        }
+    }
+
+    private void openCamera2() {
+        try {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return;
+            CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+            if (cm == null) return;
+
+            String backId = null;
+            Size chosen = new Size(1280, 960);
+            for (String id : cm.getCameraIdList()) {
+                CameraCharacteristics cc = cm.getCameraCharacteristics(id);
+                Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                    backId = id;
+                    StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                    if (map != null) {
+                        Size[] sizes = map.getOutputSizes(SurfaceTexture.class);
+                        if (sizes != null) {
+                            for (Size s : sizes) {
+                                if (s.getWidth() <= 1600 && s.getHeight() <= 1200 && s.getWidth() >= 640) {
+                                    chosen = s;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            if (backId == null) {
+                Toast.makeText(this, "No back camera found", Toast.LENGTH_SHORT).show();
+                stopLiveCamera();
+                return;
+            }
+
+            final Size targetSize = chosen;
+            imageReader = ImageReader.newInstance(targetSize.getWidth(), targetSize.getHeight(), ImageFormat.YUV_420_888, 2);
+            imageReader.setOnImageAvailableListener(reader -> {
+                Image img = reader.acquireLatestImage();
+                if (img == null) return;
+                try {
+                    boolean wantCapture = captureRequested.getAndSet(false);
+                    long now = System.currentTimeMillis();
+                    if (!wantCapture && (now - lastAnalyzeMs < 140 || analyzingFrame.get())) {
+                        return;
+                    }
+                    lastAnalyzeMs = now;
+                    analyzingFrame.set(true);
+
+                    Image.Plane yPlane = img.getPlanes()[0];
+                    ByteBuffer yBuf = yPlane.getBuffer();
+                    byte[] yBytes = new byte[yBuf.remaining()];
+                    yBuf.get(yBytes);
+                    int w = img.getWidth();
+                    int h = img.getHeight();
+                    int stride = yPlane.getRowStride();
+
+                    if (wantCapture) {
+                        Bitmap captured = cameraTexture.getBitmap();
+                        PointF[] corners = lastDetectedCorners;
+                        handler.post(() -> {
+                            analyzingFrame.set(false);
+                            stopLiveCamera();
+                            if (captured != null) {
+                                executor.execute(() -> {
+                                    Bitmap warped = (corners != null)
+                                            ? DocumentPerspective.warpPerspective(captured, corners, aspectMode.ratio)
+                                            : captured;
+                                    if (warped != captured) captured.recycle();
+                                    handler.post(() -> {
+                                        addBitmapPage(warped);
+                                        Toast.makeText(this,
+                                                corners != null ? "Auto-cropped & perspective corrected!" : "Captured (tap Corners to adjust)",
+                                                Toast.LENGTH_SHORT).show();
+                                    });
+                                });
+                            }
+                        });
+                        return;
+                    }
+
+                    // Run lightweight edge detection on Y plane
+                    PointF[] rawQuad = DocumentPerspective.detectNormalizedCorners(yBytes, w, h, stride);
+                    // Rotate quad 90° CW for portrait sensor alignment if preview is portrait
+                    PointF[] displayQuad = rawQuad;
+                    if (rawQuad != null && cameraTexture.getHeight() > cameraTexture.getWidth() && w > h) {
+                        displayQuad = new PointF[4];
+                        displayQuad[0] = new PointF(1f - rawQuad[3].y, rawQuad[3].x);
+                        displayQuad[1] = new PointF(1f - rawQuad[0].y, rawQuad[0].x);
+                        displayQuad[2] = new PointF(1f - rawQuad[1].y, rawQuad[1].x);
+                        displayQuad[3] = new PointF(1f - rawQuad[2].y, rawQuad[2].x);
+                    }
+                    lastDetectedCorners = displayQuad;
+                    final PointF[] uiQuad = displayQuad;
+                    handler.post(() -> {
+                        analyzingFrame.set(false);
+                        if (liveCameraActive) {
+                            overlayView.setCorners(uiQuad);
+                            pageStatusText.setText(uiQuad != null ? "Document detected — tap Capture" : "Detecting document…");
+                        }
+                    });
+                } catch (Throwable t) {
+                    analyzingFrame.set(false);
+                } finally {
+                    img.close();
+                }
+            }, cameraHandler);
+
+            cm.openCamera(backId, new CameraDevice.StateCallback() {
+                @Override
+                public void onOpened(CameraDevice cam) {
+                    cameraDevice = cam;
+                    createCameraPreviewSession(targetSize);
+                }
+                @Override public void onDisconnected(CameraDevice cam) { cam.close(); cameraDevice = null; }
+                @Override public void onError(CameraDevice cam, int err) { cam.close(); cameraDevice = null; }
+            }, cameraHandler);
+        } catch (Exception e) {
+            Toast.makeText(this, "Live camera error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            stopLiveCamera();
+        }
+    }
+
+    private void createCameraPreviewSession(Size size) {
+        try {
+            SurfaceTexture st = cameraTexture.getSurfaceTexture();
+            if (st == null || cameraDevice == null) return;
+            st.setDefaultBufferSize(size.getWidth(), size.getHeight());
+            Surface previewSurface = new Surface(st);
+            Surface readerSurface = imageReader.getSurface();
+
+            CaptureRequest.Builder builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            builder.addTarget(previewSurface);
+            builder.addTarget(readerSurface);
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+            builder.set(CaptureRequest.FLASH_MODE, flashOn ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
+
+            cameraDevice.createCaptureSession(Arrays.asList(previewSurface, readerSurface),
+                    new CameraCaptureSession.StateCallback() {
+                        @Override
+                        public void onConfigured(CameraCaptureSession session) {
+                            if (cameraDevice == null) return;
+                            captureSession = session;
+                            try {
+                                session.setRepeatingRequest(builder.build(), null, cameraHandler);
+                            } catch (Exception ignored) {}
+                        }
+                        @Override public void onConfigureFailed(CameraCaptureSession session) {}
+                    }, cameraHandler);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void closeCamera2() {
+        if (captureSession != null) {
+            try { captureSession.close(); } catch (Exception ignored) {}
+            captureSession = null;
+        }
+        if (cameraDevice != null) {
+            try { cameraDevice.close(); } catch (Exception ignored) {}
+            cameraDevice = null;
+        }
+        if (imageReader != null) {
+            try { imageReader.close(); } catch (Exception ignored) {}
+            imageReader = null;
+        }
+    }
+
+    private void toggleFlash() {
+        flashOn = !flashOn;
+        flashBtn.setText(flashOn ? "Flash: On" : "Flash: Off");
+        if (liveCameraActive && cameraDevice != null && captureSession != null) {
+            try {
+                SurfaceTexture st = cameraTexture.getSurfaceTexture();
+                if (st == null) return;
+                CaptureRequest.Builder builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                builder.addTarget(new Surface(st));
+                if (imageReader != null) builder.addTarget(imageReader.getSurface());
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+                builder.set(CaptureRequest.FLASH_MODE, flashOn ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
+                captureSession.setRepeatingRequest(builder.build(), null, cameraHandler);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void cycleAspectRatio() {
+        AspectMode[] all = AspectMode.values();
+        aspectMode = all[(aspectMode.ordinal() + 1) % all.length];
+        ratioBtn.setText(aspectMode.label);
+    }
+
+    private void toggleCornerAdjust() {
+        if (liveCameraActive || currentIndex < 0 || currentIndex >= pages.size()) {
+            Toast.makeText(this, "Capture or import a page first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!cornerAdjustMode) {
+            cornerAdjustMode = true;
+            cornersBtn.setText("Apply Warp");
+            overlayView.setInteractive(true);
+            Toast.makeText(this, "Drag the 4 green corners, then tap Apply Warp", Toast.LENGTH_SHORT).show();
+        } else {
+            PointF[] quad = overlayView.getCorners();
+            cornerAdjustMode = false;
+            cornersBtn.setText("Corners");
+            overlayView.setInteractive(false);
+            overlayView.setCorners(null);
+            if (quad != null) {
+                ScanPage p = pages.get(currentIndex);
+                Bitmap src = p.raw;
+                executor.execute(() -> {
+                    Bitmap warped = DocumentPerspective.warpPerspective(src, quad, aspectMode.ratio);
+                    handler.post(() -> {
+                        if (warped != null && warped != src) {
+                            p.raw.recycle();
+                            p.raw = warped;
+                            p.rotationDeg = 0;
+                            p.cropTopPct = p.cropBottomPct = p.cropLeftPct = p.cropRightPct = 0;
+                            p.invalidate();
+                            renderCurrentPage();
+                        }
+                    });
+                });
+            }
+        }
+    }
+
     private void toggleMode() {
         idCardMode = !idCardMode;
         modeBtn.setText(idCardMode ? "Mode: ID Card" : "Mode: Doc");
@@ -249,7 +622,8 @@ public class DocumentScannerActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
     }
 
-    private void startCameraCapture() {
+    private void startSystemCameraCapture() {
+        if (liveCameraActive) stopLiveCamera();
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_PERM_CAMERA);
             return;
@@ -271,6 +645,7 @@ public class DocumentScannerActivity extends Activity {
     }
 
     private void startImageImport() {
+        if (liveCameraActive) stopLiveCamera();
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
         pick.setType("image/*");
@@ -286,7 +661,7 @@ public class DocumentScannerActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERM_CAMERA && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            launchCameraIntent();
+            startLiveCamera();
         } else if (requestCode == REQ_PERM_CAMERA) {
             Toast.makeText(this, "Camera permission required to scan documents", Toast.LENGTH_SHORT).show();
         }
@@ -639,6 +1014,7 @@ public class DocumentScannerActivity extends Activity {
     }
 
     private void renderCurrentPage() {
+        if (liveCameraActive) return;
         if (currentIndex >= 0 && currentIndex < pages.size()) {
             ScanPage p = pages.get(currentIndex);
             previewImage.setImageBitmap(p.getRendered());
@@ -672,18 +1048,6 @@ public class DocumentScannerActivity extends Activity {
             sat.setSaturation(1.25f);
             cm.postConcat(sat);
             return cm;
-        }
-        if (mode == FilterMode.BW) {
-            ColorMatrix gray = new ColorMatrix();
-            gray.setSaturation(0f);
-            ColorMatrix contrast = new ColorMatrix(new float[]{
-                    2.1f, 0f, 0f, 0f, -135f,
-                    0f, 2.1f, 0f, 0f, -135f,
-                    0f, 0f, 2.1f, 0f, -135f,
-                    0f, 0f, 0f, 1f, 0f
-            });
-            gray.postConcat(contrast);
-            return gray;
         }
         return null;
     }
@@ -771,7 +1135,16 @@ public class DocumentScannerActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        if (liveCameraActive) {
+            stopLiveCamera();
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        stopLiveCamera();
         for (ScanPage p : pages) {
             p.dispose();
         }
