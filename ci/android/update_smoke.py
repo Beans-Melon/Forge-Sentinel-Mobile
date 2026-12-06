@@ -112,7 +112,7 @@ def overview(package, name):
     def opened():
         for node in hierarchy().iter("node"):
             label = node.get("text", "")
-            if label == "Skip for now" or (
+            if label.casefold() == "skip for now" or (
                 "permissioncontroller" in node.get("package", "")
                 and label.casefold() in ("don't allow", "don’t allow")
             ):
