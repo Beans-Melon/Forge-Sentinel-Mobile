@@ -43,7 +43,9 @@ def wait_for(label, probe, seconds=45):
 
 
 def hierarchy():
-    adb("shell", "uiautomator", "dump", "/sdcard/fs-smoke-ui.xml", timeout=10)
+    out = adb("shell", "uiautomator", "dump", "/sdcard/fs-smoke-ui.xml", timeout=15)
+    if "dumped to" not in out:
+        raise ET.ParseError(out)
     return ET.fromstring(adb("shell", "cat", "/sdcard/fs-smoke-ui.xml", timeout=6))
 
 
@@ -214,6 +216,7 @@ def update_smoke(previous, candidate, build_tools, report):
     assert version(SMOKE_PACKAGE) == (new[1], new[2])
     overview(SMOKE_PACKAGE, new[2])
     report["clean_install"] = {"status": "passed", "version": new[2], "apk_abis": new[4]}
+    print("PASS clean install and main screen.", flush=True)
     adb("uninstall", SMOKE_PACKAGE)
     install(previous)
     assert version(SMOKE_PACKAGE) == (old[1], old[2])
@@ -236,6 +239,7 @@ def update_smoke(previous, candidate, build_tools, report):
     click("Saved bookmarks")
     locate(BOOKMARK)
     overview(SMOKE_PACKAGE, old[2])
+    print("Seeded and verified the predecessor bookmark and setting.", flush=True)
 
     with Fixture(candidate, new[2]) as fixture:
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
@@ -246,6 +250,7 @@ def update_smoke(previous, candidate, build_tools, report):
             click("Check for updates", swipe=True)
             wait_for("GitHub-compatible metadata request", lambda: fixture.api in fixture.requests)
             assert fixture.path not in fixture.requests, "APK downloaded before Update was tapped"
+            print("PASS Update button discovered candidate metadata.", flush=True)
             click(f"Update to v{new[2]}", exact=False)
             wait_for("candidate APK request", lambda: fixture.path in fixture.requests, 60)
 
@@ -258,6 +263,7 @@ def update_smoke(previous, candidate, build_tools, report):
                 return None
 
             tap(ET.Element("node", wait_for("Android package installer confirmation", installer, 65)))
+            print("PASS Android installer confirmation was displayed and clicked.", flush=True)
             wait_for("installed candidate version", lambda: version(SMOKE_PACKAGE) == (new[1], new[2]), 75)
         finally:
             adb("reverse", "--remove", f"tcp:{PORT}")
@@ -294,16 +300,31 @@ def main():
     parser.add_argument("--release-candidate", type=Path)
     args = parser.parse_args()
     report = {}
-    try:
-        update_smoke(args.previous, args.candidate, args.build_tools, report)
-        production_pair(args.release_previous, args.release_candidate, args.build_tools, report)
-    except Exception as exc:
-        report["failure"] = f"{type(exc).__name__}: {exc}"
-        raise
-    finally:
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, indent=2) + "\n")
-        print(json.dumps(report, indent=2), flush=True)
+    failure = None
+    for name, check in (
+        ("in_app_update", lambda: update_smoke(args.previous, args.candidate, args.build_tools, report)),
+        ("release_adb_upgrade", lambda: production_pair(args.release_previous, args.release_candidate,
+                                                        args.build_tools, report)),
+    ):
+        try:
+            check()
+        except Exception as exc:
+            report[name] = {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
+            if failure is None:
+                failure = exc
+                # Capture the screen before the independent ADB compatibility check.
+                args.report.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with (args.report.parent / "failure.png").open("wb") as screenshot:
+                        subprocess.run(("adb", "exec-out", "screencap", "-p"), stdout=screenshot,
+                                       stderr=subprocess.DEVNULL, timeout=8, check=True)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2), flush=True)
+    if failure is not None:
+        raise failure
 
 
 if __name__ == "__main__":
