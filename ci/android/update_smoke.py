@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""Drive the real updater UI and Android installer from outside the app process."""
+import argparse
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+PACKAGE = "com.codelinecore.forgesentinel"
+SMOKE_PACKAGE = PACKAGE + ".smoke"
+REPOSITORY = "Beans-Melon/Forge-Sentinel-Mobile"
+BOOKMARK = "https://example.test/fs-smoke-bookmark"
+SETTING = "Auto-start on device boot"
+PORT = 8765
+
+
+def command(*args, timeout=30):
+    return subprocess.check_output(args, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+
+
+def adb(*args, timeout=30):
+    return command("adb", *args, timeout=timeout)
+
+
+def wait_for(label, probe, seconds=45):
+    deadline = time.monotonic() + seconds
+    error = None
+    while time.monotonic() < deadline:
+        try:
+            value = probe()
+            if value:
+                return value
+        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            error = exc
+        time.sleep(0.5)
+    raise AssertionError(f"Timed out waiting for {label}: {error or 'not visible'}")
+
+
+def hierarchy():
+    out = adb("shell", "uiautomator", "dump", "/sdcard/fs-smoke-ui.xml", timeout=15)
+    if "dumped to" not in out:
+        raise ET.ParseError(out)
+    return ET.fromstring(adb("shell", "cat", "/sdcard/fs-smoke-ui.xml", timeout=6))
+
+
+def find(label, *, exact=True, package=None):
+    for node in hierarchy().iter("node"):
+        text = node.get("text", "")
+        match = text.casefold() == label.casefold() if exact else label.casefold() in text.casefold()
+        if match and (package is None or node.get("package") == package):
+            return node
+    return None
+
+
+def tap(node):
+    bounds = [int(n) for n in re.findall(r"\d+", node.attrib["bounds"])]
+    assert len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1], node.attrib
+    x1, y1, x2, y2 = bounds
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def scroll():
+    dimensions = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    width, height = map(int, dimensions[-1])
+    adb("shell", "input", "swipe", str(width // 2), str(height * 4 // 5),
+        str(width // 2), str(height // 3), "400")
+
+
+def locate(label, *, exact=True, swipe=False, package=None):
+    remaining = 5
+
+    def probe():
+        nonlocal remaining
+        node = find(label, exact=exact, package=package)
+        if node is not None:
+            return node.attrib
+        if swipe and remaining:
+            remaining -= 1
+            scroll()
+        return None
+
+    node = wait_for(label, probe, seconds=40)
+    return ET.Element("node", node)
+
+
+def click(label, **kwargs):
+    tap(locate(label, **kwargs))
+
+
+def version(package):
+    result = adb("shell", "dumpsys", "package", package)
+    code = re.search(r"\bversionCode=(\d+)", result)
+    name = re.search(r"\bversionName=([^\s]+)", result)
+    return (int(code[1]), name[1]) if code and name else None
+
+
+def start(package):
+    adb("shell", "am", "force-stop", package)
+    out = adb("shell", "am", "start", "-W", "-n", f"{package}/{PACKAGE}.MainActivity")
+    assert "Status: ok" in out and "Error:" not in out, out
+
+
+def overview(package, name):
+    start(package)
+
+    def opened():
+        nodes = list(hierarchy().iter("node"))
+        # A sideloaded update can show Android's restricted-SMS notice on launch.
+        # Acknowledge the denial without granting SMS access.
+        if any("permissioncontroller" in node.get("package", "")
+               and node.get("text", "").casefold() == "app was denied access to sms"
+               for node in nodes):
+            for node in nodes:
+                if ("permissioncontroller" in node.get("package", "")
+                        and node.get("resource-id") == "android:id/button1"
+                        and node.get("text", "").casefold() == "ok"):
+                    tap(node)
+                    print("Acknowledged Android's restricted-SMS denial.", flush=True)
+                    return False
+        for node in nodes:
+            label = node.get("text", "")
+            if label.casefold() == "skip for now" or (
+                "permissioncontroller" in node.get("package", "")
+                and label.casefold() in ("don't allow", "don’t allow")
+            ):
+                tap(node)
+                return False
+            if "MOBILE CONSOLE" in label and f"V{name}" in label.upper():
+                return True
+        return False
+
+    wait_for(f"main screen v{name}", opened)
+
+
+def apk_info(apk, build_tools):
+    out = command(str(build_tools / "aapt2"), "dump", "badging", str(apk))
+    info = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", out, re.M)
+    minimum = re.search(r"^minSdkVersion:'(\d+)'|^sdkVersion:'(\d+)'", out, re.M)
+    assert info and minimum, f"Missing APK metadata for {apk}"
+    with ZipFile(apk) as archive:
+        abis = sorted({n.split("/")[1] for n in archive.namelist()
+                       if n.startswith("lib/") and n.endswith(".so")})
+    cert = command(str(build_tools / "apksigner"), "verify", "--print-certs", str(apk))
+    signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)$", cert, re.M)
+    assert len(signers) == 1, f"Expected one verified signer in {apk}"
+    return info[1], int(info[2]), info[3], int(minimum[1] or minimum[2]), abis, signers[0]
+
+
+def check_pair(previous, candidate, package, build_tools):
+    a, b = (apk_info(p, build_tools) for p in (previous, candidate))
+    api = int(adb("shell", "getprop", "ro.build.version.sdk").strip())
+    abis = set(adb("shell", "getprop", "ro.product.cpu.abilist").strip().split(","))
+    for info in (a, b):
+        assert info[0] == package and info[3] <= api and (not info[4] or abis.intersection(info[4])), info
+    assert a[1] < b[1] and a[5] == b[5], "Version code or certificate continuity failed"
+    return a, b
+
+
+def install(apk, *, replace=False):
+    args = ("install", "-r", str(apk)) if replace else ("install", str(apk))
+    out = adb(*args, timeout=65)
+    assert "Success" in out, out
+
+
+class Fixture:
+    def __init__(self, apk, candidate_version):
+        self.apk = apk.read_bytes()
+        self.path = f"/{REPOSITORY}/releases/download/v{candidate_version}/Forge-Sentinel-Mobile-v{candidate_version}-release.apk"
+        self.api = f"/repos/{REPOSITORY}/releases/latest"
+        self.requests = []
+        self.metadata = json.dumps({
+            "tag_name": f"v{candidate_version}", "draft": False, "prerelease": False,
+            "assets": [{"id": 1, "name": self.path.split("/")[-1], "size": len(self.apk),
+                        "digest": "sha256:" + sha256(self.apk).hexdigest(),
+                        "browser_download_url": f"http://localhost:{PORT}" + self.path}]
+        }).encode()
+        fixture = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == fixture.api:
+                    payload, mime = fixture.metadata, "application/json"
+                elif self.path == fixture.path:
+                    payload, mime = fixture.apk, "application/vnd.android.package-archive"
+                else:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                fixture.requests.append(self.path)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+
+    def __enter__(self):
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+def assert_bookmark():
+    click("FS Browser", exact=False, swipe=True)
+    click("Saved bookmarks")
+    locate(BOOKMARK)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+
+def update_smoke(previous, candidate, build_tools, report):
+    old, new = check_pair(previous, candidate, SMOKE_PACKAGE, build_tools)
+    assert version(SMOKE_PACKAGE) is None, "Smoke test requires a clean emulator"
+    install(candidate)
+    assert version(SMOKE_PACKAGE) == (new[1], new[2])
+    overview(SMOKE_PACKAGE, new[2])
+    report["clean_install"] = {"status": "passed", "version": new[2], "apk_abis": new[4]}
+    print("PASS clean install and main screen.", flush=True)
+    adb("uninstall", SMOKE_PACKAGE)
+    install(previous)
+    assert version(SMOKE_PACKAGE) == (old[1], old[2])
+    overview(SMOKE_PACKAGE, old[2])
+
+    setting = locate(SETTING, swipe=True)
+    original = setting.attrib["checked"]
+    tap(setting)
+    changed = locate(SETTING).attrib["checked"]
+    assert changed != original
+    # Reset scroll position by recreating the activity, and verify the toggle is already durable.
+    overview(SMOKE_PACKAGE, old[2])
+    click("FS Browser", exact=False, swipe=True)
+    address = wait_for("browser address input", lambda: next(
+        (n.attrib for n in hierarchy().iter("node") if n.get("class") == "android.widget.EditText"), None))
+    tap(ET.Element("node", address))
+    adb("shell", "input", "text", BOOKMARK)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    click("Save bookmark")
+    click("Saved bookmarks")
+    locate(BOOKMARK)
+    overview(SMOKE_PACKAGE, old[2])
+    print("Seeded and verified the predecessor bookmark and setting.", flush=True)
+
+    with Fixture(candidate, new[2]) as fixture:
+        adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+        try:
+            # Grant the emulator's per-source install permission. The installer confirmation
+            # is still required and is clicked through the Android UI below.
+            adb("shell", "appops", "set", SMOKE_PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
+            click("Check for updates", swipe=True)
+            wait_for("GitHub-compatible metadata request", lambda: fixture.api in fixture.requests)
+            assert fixture.path not in fixture.requests, "APK downloaded before Update was tapped"
+            print("PASS Update button discovered candidate metadata.", flush=True)
+            click(f"Update to v{new[2]}", exact=False)
+            wait_for("candidate APK request", lambda: fixture.path in fixture.requests, 60)
+
+            def installer():
+                for node in hierarchy().iter("node"):
+                    package = node.get("package", "")
+                    label = node.get("text", "").casefold()
+                    if "packageinstaller" in package and label in ("install", "update"):
+                        return node.attrib
+                return None
+
+            tap(ET.Element("node", wait_for("Android package installer confirmation", installer, 65)))
+            print("PASS Android installer confirmation was displayed and clicked.", flush=True)
+            wait_for("installed candidate version", lambda: version(SMOKE_PACKAGE) == (new[1], new[2]), 75)
+        finally:
+            adb("reverse", "--remove", f"tcp:{PORT}")
+
+    overview(SMOKE_PACKAGE, new[2])
+    assert_bookmark()
+    overview(SMOKE_PACKAGE, new[2])
+    assert locate(SETTING, swipe=True).attrib["checked"] == changed, "Setting changed during update"
+    print("PASS installed candidate retained the bookmark and setting.", flush=True)
+    report["in_app_update"] = {"status": "passed", "previous": old[2], "candidate": new[2],
+                               "bookmark_retained": True, "setting_retained": True,
+                               "signing": "shared disposable runner debug key"}
+
+
+def production_pair(previous, candidate, build_tools, report):
+    if previous is None and candidate is None:
+        report["release_adb_upgrade"] = {"status": "skipped", "reason": "No public release pair supplied"}
+        return
+    assert previous and candidate, "Provide both actual release APKs or neither"
+    old, new = check_pair(previous, candidate, PACKAGE, build_tools)
+    assert version(PACKAGE) is None, "Release compatibility check requires a clean emulator"
+    install(previous)
+    assert version(PACKAGE) == (old[1], old[2])
+    install(candidate, replace=True)
+    assert version(PACKAGE) == (new[1], new[2])
+    report["release_adb_upgrade"] = {"status": "passed", "previous": old[2], "candidate": new[2],
+                                    "apk_abis": new[4], "in_app_flow_tested": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("previous", "candidate", "build-tools", "report"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--release-previous", type=Path)
+    parser.add_argument("--release-candidate", type=Path)
+    args = parser.parse_args()
+    report = {}
+    failure = None
+    for name, check in (
+        ("in_app_update", lambda: update_smoke(args.previous, args.candidate, args.build_tools, report)),
+        ("release_adb_upgrade", lambda: production_pair(args.release_previous, args.release_candidate,
+                                                        args.build_tools, report)),
+    ):
+        try:
+            check()
+        except Exception as exc:
+            report[name] = {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
+            if failure is None:
+                failure = exc
+                # Capture the screen before the independent ADB compatibility check.
+                args.report.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with (args.report.parent / "failure.png").open("wb") as screenshot:
+                        subprocess.run(("adb", "exec-out", "screencap", "-p"), stdout=screenshot,
+                                       stderr=subprocess.DEVNULL, timeout=8, check=True)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2), flush=True)
+    if failure is not None:
+        raise failure
+
+
+if __name__ == "__main__":
+    main()

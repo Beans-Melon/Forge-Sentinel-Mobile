@@ -33,3 +33,46 @@ jobs:
         with:
           name: Forge-Sentinel-Mobile-v${{ steps.ver.outputs.version }}-debug
           path: app/build/outputs/apk/debug/Forge-Sentinel-Mobile-v*-debug.apk
+
+  android-release-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      FS_SMOKE_RELEASE_PREVIOUS_TAG: ${{ vars.FS_SMOKE_RELEASE_PREVIOUS_TAG || 'v0.39' }}
+      FS_SMOKE_RELEASE_PREVIOUS_ASSET: ${{ vars.FS_SMOKE_RELEASE_PREVIOUS_ASSET || 'Forge-Sentinel-Mobile-v0.39-debug.apk' }}
+      FS_SMOKE_RELEASE_CANDIDATE_TAG: ${{ vars.FS_SMOKE_RELEASE_CANDIDATE_TAG || 'v0.40-unsigned' }}
+      FS_SMOKE_RELEASE_CANDIDATE_ASSET: ${{ vars.FS_SMOKE_RELEASE_CANDIDATE_ASSET || 'Forge-Sentinel-Mobile-v0.40-Personal-Update.apk' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Enable KVM on the hosted runner
+        run: |
+          test -e /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Install Android 35 system image and build tools
+        run: |
+          SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDK_MANAGER" "platform-tools" "emulator" "platforms;android-35" "build-tools;35.0.0" "system-images;android-35;google_apis;x86_64"
+      - name: Run emulator smoke and host range regression
+        run: bash ci/android/run-smoke.sh
+      - name: Preserve results and failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-smoke-report
+          if-no-files-found: warn
+          path: |
+            android-smoke-report/*.json
+            android-smoke-report/*.log
+            android-smoke-report/*.txt
+            android-smoke-report/failure.*
+            app/build/test-results/testDebugUnitTest/

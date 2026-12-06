@@ -33,6 +33,12 @@ public class SegmentProgressView extends View {
 
     private float animPhase = 0f;
     private ValueAnimator animator;
+    private boolean animationPaused;
+
+    void setAnimationPaused(boolean paused) {
+        animationPaused = paused;
+        if (paused) stopAnimation();
+    }
 
     public SegmentProgressView(Context context) {
         super(context);
@@ -117,7 +123,7 @@ public class SegmentProgressView extends View {
     }
 
     private void startAnimation() {
-        if (animator != null && animator.isRunning()) return;
+        if (animationPaused || (animator != null && animator.isRunning())) return;
         animator = ValueAnimator.ofFloat(0f, 1f);
         animator.setDuration(900);
         animator.setRepeatCount(ValueAnimator.INFINITE);

@@ -4,15 +4,39 @@ android {
  compileSdk 35
  defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 40; versionName '0.40' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ sourceSets.test.java.srcDir(rootProject.file("tests"))
+ buildFeatures { buildConfig true }
+ defaultConfig { buildConfigField 'boolean', 'UPDATE_SMOKE', 'false' }
+ buildTypes {
+  smoke {
+   initWith debug
+   applicationIdSuffix '.smoke'
+   debuggable true
+   signingConfig signingConfigs.debug
+   buildConfigField 'boolean', 'UPDATE_SMOKE', 'true'
+   resValue 'string', 'smoke_label', 'Forge Sentinel Smoke'
+  }
+ }
  // Release signing happens outside Gradle with an owner-controlled offline keystore.
  applicationVariants.all { variant ->
   variant.outputs.all {
-   outputFileName = "Forge-Sentinel-Mobile-v${defaultConfig.versionName}-${variant.buildType.name}.apk"
+   if (variant.buildType.name != "smoke") outputFileName = "Forge-Sentinel-Mobile-v${defaultConfig.versionName}-${variant.buildType.name}.apk"
   }
  }
 }
 
+ androidComponents {
+  onVariants(selector().withBuildType('smoke')) { variant ->
+   def candidate = providers.gradleProperty('smokeCandidate').map { it == 'true' }.orElse(false)
+   variant.outputs.each { output ->
+    output.versionCode.set(candidate.map { it ? 401 : 400 })
+    output.versionName.set(candidate.map { it ? '0.41' : '0.40' })
+   }
+  }
+ }
+
 dependencies {
+ testImplementation "junit:junit:4.13.2"
  implementation 'org.libtorrent4j:libtorrent4j:2.1.0-39'
  implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
  implementation 'org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39'
