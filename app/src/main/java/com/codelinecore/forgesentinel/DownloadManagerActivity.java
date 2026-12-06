@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Full-window Download Manager for Forge Sentinel Mobile:
@@ -52,7 +51,7 @@ public class DownloadManagerActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+    private SegmentedDownloader.TransferControl transfer;
 
     private EditText urlInput;
     private EditText nameInput;
@@ -64,6 +63,8 @@ public class DownloadManagerActivity extends Activity {
     private TextView statusText;
     private Button startBtn;
     private Button cancelBtn;
+    private Button pauseBtn;
+    private LinearLayout transferActions;
 
     private Filter activeFilter = Filter.ALL;
     private Button filterAllBtn;
@@ -171,12 +172,28 @@ public class DownloadManagerActivity extends Activity {
         UiTheme.add(this, dlCard, statusText, 8);
 
         startBtn = UiTheme.primaryButton(this, "Start Download", this::onStartClick);
-        cancelBtn = UiTheme.secondaryButton(this, "Cancel", () -> cancelFlag.set(true));
-        cancelBtn.setVisibility(View.GONE);
+        cancelBtn = UiTheme.secondaryButton(this, "Cancel", () -> {
+            if (transfer != null) transfer.cancel();
+            pauseBtn.setEnabled(false);
+        });
+        pauseBtn = UiTheme.secondaryButton(this, "Pause", () -> {
+            if (transfer == null || transfer.isCancelled()) return;
+            transfer.setPaused(!transfer.isPaused());
+            pauseBtn.setText(transfer.isPaused() ? "Resume" : "Pause");
+            if (transfer.isPaused()) {
+                segmentView.setAnimationPaused(true);
+                statusText.setText("Paused");
+            } else {
+                segmentView.setAnimationPaused(false);
+                statusText.setText("Resuming…");
+            }
+        });
+        transferActions = UiTheme.row2(this, pauseBtn, cancelBtn);
+        transferActions.setVisibility(View.GONE);
         UiTheme.add(this, dlCard, UiTheme.row2(this,
                 startBtn,
                 UiTheme.secondaryButton(this, "Open .torrent File", this::pickLocalTorrentFile)), 6);
-        UiTheme.add(this, dlCard, cancelBtn, 0);
+        UiTheme.add(this, dlCard, transferActions, 0);
         UiTheme.add(this, body, dlCard, 12);
 
         nativeTorrentsContainer = UiTheme.vertical(this);
@@ -397,19 +414,24 @@ public class DownloadManagerActivity extends Activity {
 
     private void run32SegmentDownload(String url, String fileName, Uri outputUri) {
         running = true;
-        cancelFlag.set(false);
+        SegmentedDownloader.TransferControl control = new SegmentedDownloader.TransferControl();
+        transfer = control;
         segmentView.reset();
+        segmentView.setAnimationPaused(false);
         startBtn.setEnabled(false);
-        cancelBtn.setVisibility(View.VISIBLE);
+        pauseBtn.setEnabled(true);
+        pauseBtn.setText("Pause");
+        transferActions.setVisibility(View.VISIBLE);
         statusText.setText("Connecting for " + fileName + "…");
         String cookie = url.equals(browserDownloadUrl) ? activeCookie : null;
         String referer = url.equals(browserDownloadUrl) ? activeReferer : null;
 
-        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, cookie, referer, cancelFlag,
+        executor.execute(() -> SegmentedDownloader.download(this, url, outputUri, cookie, referer, control,
                 new SegmentedDownloader.Listener() {
                     @Override
                     public void onProgress(float[] segProgress, int[] segStates, long downloadedBytes, long totalBytes, double speedBytesPerSec) {
                         handler.post(() -> {
+                            if (control.isPaused() || control.isCancelled() || isDestroyed()) return;
                             segmentView.updateSegments(segProgress, segStates);
                             String totalStr = totalBytes > 0 ? (" / " + MobileTools.formatSize(totalBytes)) : "";
                             if (totalBytes > 0 && downloadedBytes == totalBytes) {
@@ -427,11 +449,12 @@ public class DownloadManagerActivity extends Activity {
                         handler.post(() -> {
                             running = false;
                             startBtn.setEnabled(true);
-                            cancelBtn.setVisibility(View.GONE);
+                            transferActions.setVisibility(View.GONE);
+                            transfer = null;
                             statusText.setText(summary);
                             renderHistory();
                             Toast.makeText(DownloadManagerActivity.this, summary, Toast.LENGTH_LONG).show();
-                            segmentView.finishTransfer(success, cancelFlag.get());
+                            segmentView.finishTransfer(success, control.isCancelled());
                             if (success && fileName.toLowerCase(Locale.US).endsWith(".torrent")) {
                                 handleDownloadedTorrent(outputUri);
                             }
@@ -608,7 +631,7 @@ public class DownloadManagerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        cancelFlag.set(true);
+        if (transfer != null) transfer.cancel();
         handler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
         super.onDestroy();

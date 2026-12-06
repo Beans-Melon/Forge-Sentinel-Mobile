@@ -30,6 +30,7 @@ import java.util.Locale;
  */
 final class UpdateManager {
     static final String DEFAULT_REPO = "Beans-Melon/Forge-Sentinel-Mobile";
+    private static final String SMOKE_ORIGIN = "http://localhost:8765";
     private static final String PREFS = "fs_updater";
     private static final long MAX_APK_BYTES = 256L * 1024L * 1024L;
     private static final String EXPOSED_DEBUG_CERT =
@@ -104,7 +105,8 @@ final class UpdateManager {
         String repo = getRepo(ctx);
         if (!repo.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))
             throw new IllegalArgumentException("Enter a GitHub repository as owner/name.");
-        String apiUrl = "https://api.github.com/repos/" + repo + "/releases/latest";
+        String apiOrigin = BuildConfig.UPDATE_SMOKE ? SMOKE_ORIGIN : "https://api.github.com";
+        String apiUrl = apiOrigin + "/repos/" + repo + "/releases/latest";
         HttpURLConnection conn = openApiConn(ctx, apiUrl, currentVersion);
 
         int code = conn.getResponseCode();
@@ -123,7 +125,7 @@ final class UpdateManager {
         }
 
         // Fallback: scan recent releases for an .apk asset (e.g. if latest is a Windows release or tag is prerelease)
-        String listUrl = "https://api.github.com/repos/" + repo + "/releases?per_page=10";
+        String listUrl = apiOrigin + "/repos/" + repo + "/releases?per_page=10";
         HttpURLConnection listConn = openApiConn(ctx, listUrl, currentVersion);
         int listCode = listConn.getResponseCode();
         InputStream listStream = listCode >= 200 && listCode < 300 ? listConn.getInputStream() : listConn.getErrorStream();
@@ -155,7 +157,7 @@ final class UpdateManager {
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
         conn.setRequestProperty("User-Agent", "Forge-Sentinel-Mobile/" + normalizeVersion(currentVersion));
-        applyAuth(ctx, conn);
+        if (!BuildConfig.UPDATE_SMOKE) applyAuth(ctx, conn);
         return conn;
     }
 
@@ -176,7 +178,7 @@ final class UpdateManager {
         JSONArray assets = json.optJSONArray("assets");
         if (assets == null) return null;
         String expectedName = "Forge-Sentinel-Mobile-v" + remoteVersion + "-release.apk";
-        String expectedUrl = "https://github.com/" + repo + "/releases/download/" + tagName + "/" + expectedName;
+        String expectedUrl = (BuildConfig.UPDATE_SMOKE ? SMOKE_ORIGIN : "https://github.com") + "/" + repo + "/releases/download/" + tagName + "/" + expectedName;
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.getJSONObject(i);
             if (!expectedName.equals(asset.optString("name"))
@@ -185,7 +187,7 @@ final class UpdateManager {
             String digest = asset.optString("digest", "").toLowerCase(Locale.ROOT);
             if (size <= 0 || size > MAX_APK_BYTES || !digest.matches("sha256:[0-9a-f]{64}")) continue;
             String url = expectedUrl;
-            if (!getToken(ctx).isEmpty()) {
+            if (!BuildConfig.UPDATE_SMOKE && !getToken(ctx).isEmpty()) {
                 long assetId = asset.optLong("id", 0);
                 if (assetId <= 0) continue;
                 url = "https://api.github.com/repos/" + repo + "/releases/assets/" + assetId;
@@ -271,11 +273,13 @@ final class UpdateManager {
         for (int hop = 0; hop < 6; hop++) {
             URI uri = url.toURI();
             String host = uri.getHost();
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null
+            boolean loopback = BuildConfig.UPDATE_SMOKE && "http".equals(uri.getScheme())
+                    && "localhost".equals(host) && uri.getPort() == 8765 && uri.getUserInfo() == null;
+            if (!loopback && (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo() != null
                     || (uri.getPort() != -1 && uri.getPort() != 443)
                     || !("api.github.com".equals(host) || "github.com".equals(host)
                     || "release-assets.githubusercontent.com".equals(host)
-                    || "objects.githubusercontent.com".equals(host))) {
+                    || "objects.githubusercontent.com".equals(host)))) {
                 throw new SecurityException("APK download left the supported GitHub HTTPS hosts.");
             }
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
@@ -299,6 +303,7 @@ final class UpdateManager {
                     throw new IllegalStateException("APK download returned HTTP " + status + ".");
                 String redirect = connection.getHeaderField("Location");
                 if (redirect == null) throw new IllegalStateException("APK redirect had no destination.");
+                if (loopback) throw new SecurityException("Smoke fixture redirects are disabled.");
                 url = uri.resolve(redirect).toURL();
             } finally {
                 if (!keep) connection.disconnect();

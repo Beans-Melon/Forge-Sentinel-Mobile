@@ -21,7 +21,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
 
@@ -39,6 +38,40 @@ final class SegmentedDownloader {
         void onFinished(String summary, boolean success);
     }
 
+    static final class TransferControl {
+        private volatile boolean cancelled;
+        private volatile boolean paused;
+
+        boolean isCancelled() { return cancelled; }
+        boolean isPaused() { return paused; }
+
+        synchronized void setPaused(boolean value) {
+            if (!cancelled) paused = value;
+            notifyAll();
+        }
+
+        synchronized void cancel() {
+            cancelled = true;
+            notifyAll();
+        }
+
+        synchronized void awaitRunning() throws IOException {
+            while (paused && !cancelled) {
+                try {
+                    wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Download interrupted.", e);
+                }
+            }
+            checkCancelled(this);
+        }
+    }
+
+    private static final class RetryRange extends IOException {
+        RetryRange(IOException cause) { super("Segment connection was interrupted.", cause); }
+    }
+
     private record Probe(long length, String etag, String resource) {}
     private record Source(URI url, String cookie, String referer) {}
     private static final class RangeUnavailable extends IOException {
@@ -48,7 +81,7 @@ final class SegmentedDownloader {
     private SegmentedDownloader() {}
 
     static void download(Context context, String url, Uri output, String cookie, String referer,
-                         AtomicBoolean cancel, Listener listener) {
+                         TransferControl control, Listener listener) {
         File stage = null;
         boolean saved = false;
         boolean segmented = false;
@@ -56,37 +89,37 @@ final class SegmentedDownloader {
         try {
             Source source = new Source(DownloadSource.webUrl(url), cookie, referer);
             stage = File.createTempFile("fs-download-", ".part", context.getCacheDir());
-            checkCancelled(cancel);
+            checkCancelled(control);
             Probe probe = probe(source);
             if (probe != null) {
                 try {
-                    parallel(source, probe, stage, cancel, listener);
+                    parallel(source, probe, stage, control, listener);
                     segmented = true;
                 } catch (RangeUnavailable unavailable) {
-                    checkCancelled(cancel);
+                    checkCancelled(control);
                 }
             }
-            if (!segmented) single(source, stage, cancel, listener);
-            checkCancelled(cancel);
+            if (!segmented) single(source, stage, control, listener);
+            control.awaitRunning();
             try (InputStream in = new FileInputStream(stage);
                  OutputStream out = context.getContentResolver().openOutputStream(output, "wt")) {
                 if (out == null) throw new IOException("Could not open the chosen destination.");
                 byte[] buffer = new byte[32768];
                 int count;
                 while ((count = in.read(buffer)) >= 0) {
-                    checkCancelled(cancel);
+                    checkCancelled(control);
                     out.write(buffer, 0, count);
                 }
                 out.flush();
             }
-            checkCancelled(cancel);
+            checkCancelled(control);
             saved = true;
             long length = stage.length();
             finishedProgress(listener, length);
             summary = "Completed " + MobileTools.formatSize(length)
                     + (segmented ? " · 32 segments" : " · single connection");
         } catch (Exception error) {
-            summary = cancel.get() ? "Download cancelled." : "Download failed: " + error.getMessage();
+            summary = control.isCancelled() ? "Download cancelled." : "Download failed: " + error.getMessage();
         } finally {
             if (stage != null) stage.delete();
         }
@@ -118,7 +151,7 @@ final class SegmentedDownloader {
         }
     }
 
-    private static void parallel(Source source, Probe probe, File stage, AtomicBoolean cancel,
+    private static void parallel(Source source, Probe probe, File stage, TransferControl control,
                                  Listener listener) throws Exception {
         try (RandomAccessFile file = new RandomAccessFile(stage, "rw")) {
             file.setLength(probe.length);
@@ -138,7 +171,7 @@ final class SegmentedDownloader {
                 jobs.add(completed.submit(() -> {
                     states.set(index, ACTIVE);
                     try {
-                        segment(source, probe, stage, start, end, index, received, cancel);
+                        segment(source, probe, stage, start, end, index, received, control);
                         states.set(index, DONE);
                     } catch (IOException error) {
                         states.set(index, ERROR);
@@ -149,7 +182,7 @@ final class SegmentedDownloader {
             }
             int remaining = SEGMENTS;
             while (remaining > 0) {
-                checkCancelled(cancel);
+                checkCancelled(control);
                 Future<Void> next = completed.poll(120, TimeUnit.MILLISECONDS);
                 if (next != null) {
                     next.get();
@@ -179,15 +212,33 @@ final class SegmentedDownloader {
     }
 
     private static void segment(Source source, Probe probe, File stage, long start, long end,
-                                int index, AtomicLongArray received, AtomicBoolean cancel) throws IOException {
-        checkCancelled(cancel);
-        HttpURLConnection connection = connect(source, "GET", "bytes=" + start + "-" + end, probe.etag);
+                                int index, AtomicLongArray received, TransferControl control) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            control.awaitRunning();
+            try {
+                readSegment(source, probe, stage, start, end, index, received, control);
+                return;
+            } catch (RetryRange interrupted) {
+                if (attempt >= 2) throw interrupted;
+            }
+        }
+    }
+
+    private static void readSegment(Source source, Probe probe, File stage, long start, long end,
+                                    int index, AtomicLongArray received, TransferControl control) throws IOException {
+        long offset = start + received.get(index);
+        HttpURLConnection connection;
+        try {
+            connection = connect(source, "GET", "bytes=" + offset + "-" + end, probe.etag);
+        } catch (IOException disconnected) {
+            throw new RetryRange(disconnected);
+        }
         try {
             int status = connection.getResponseCode();
             if (status == 200 || status == 416) throw new RangeUnavailable();
             if (status != 206 || !identity(connection)
                     || !probe.resource.equals(connection.getURL().toExternalForm())
-                    || !DownloadSource.exactRange(connection.getHeaderField("Content-Range"), start, end, probe.length)
+                    || !DownloadSource.exactRange(connection.getHeaderField("Content-Range"), offset, end, probe.length)
                     || !probe.etag.equals(connection.getHeaderField("ETag"))
                     || !DownloadSource.playableFile(connection.getContentType())) {
                 throw new IOException("Invalid or inconsistent segment response (HTTP " + status + ").");
@@ -196,12 +247,18 @@ final class SegmentedDownloader {
             byte[] buffer = new byte[16384];
             try (InputStream in = connection.getInputStream();
                  RandomAccessFile out = new RandomAccessFile(stage, "rw")) {
-                out.seek(start);
-                long count = 0;
+                out.seek(offset);
+                long count = offset - start;
                 while (count < expected) {
-                    checkCancelled(cancel);
-                    int n = in.read(buffer, 0, (int) Math.min(buffer.length, expected - count));
-                    if (n < 0) throw new IOException("A segment ended before all bytes arrived.");
+                    control.awaitRunning();
+                    int n;
+                    try {
+                        n = in.read(buffer, 0, (int) Math.min(buffer.length, expected - count));
+                        if (n < 0) throw new java.io.EOFException("A segment ended before all bytes arrived.");
+                    } catch (IOException disconnected) {
+                        throw new RetryRange(disconnected);
+                    }
+                    control.awaitRunning();
                     out.write(buffer, 0, n);
                     count += n;
                     received.set(index, count);
@@ -213,7 +270,7 @@ final class SegmentedDownloader {
         }
     }
 
-    private static void single(Source source, File stage, AtomicBoolean cancel, Listener listener)
+    private static void single(Source source, File stage, TransferControl control, Listener listener)
             throws IOException {
         emitSingle(listener, 0, -1, System.nanoTime());
         HttpURLConnection connection = connect(source, "GET", null, null);
@@ -229,9 +286,11 @@ final class SegmentedDownloader {
             long count = 0;
             byte[] buffer = new byte[32768];
             try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(stage)) {
-                int n;
-                while ((n = in.read(buffer)) >= 0) {
-                    checkCancelled(cancel);
+                while (true) {
+                    control.awaitRunning();
+                    int n = in.read(buffer);
+                    if (n < 0) break;
+                    control.awaitRunning();
                     count += n;
                     if (expected >= 0 && count > expected) throw new IOException("File exceeded its declared length.");
                     out.write(buffer, 0, n);
@@ -294,8 +353,8 @@ final class SegmentedDownloader {
         return encoding == null || "identity".equalsIgnoreCase(encoding);
     }
 
-    private static void checkCancelled(AtomicBoolean cancel) throws IOException {
-        if (cancel.get() || Thread.currentThread().isInterrupted()) throw new IOException("Download interrupted.");
+    private static void checkCancelled(TransferControl control) throws IOException {
+        if (control.isCancelled() || Thread.currentThread().isInterrupted()) throw new IOException("Download interrupted.");
     }
 
     private static void emitRanges(long total, AtomicLongArray received, AtomicIntegerArray states,

@@ -266,7 +266,7 @@ public class MainActivity extends Activity {
         refreshBackupUi();
         refreshBackgroundServiceUi();
         refreshIntruderUi();
-        checkForUpdates(true);
+        if (!BuildConfig.UPDATE_SMOKE) checkForUpdates(true);
         if (IntruderConfig.isLockdownActive(this)) {
             rootContentView.setVisibility(View.INVISIBLE);
             promptEmergencyPasswordUnlock();

@@ -10,7 +10,13 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.HexFormat;
+import java.security.MessageDigest;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class SegmentedDownloaderHostTest {
     private static final byte[] DATA = new byte[320_117];
@@ -31,6 +37,10 @@ public final class SegmentedDownloaderHostTest {
     public static void main(String[] args) throws Exception {
         new Random(127).nextBytes(DATA);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicBoolean disconnected = new AtomicBoolean();
+        AtomicBoolean resumedPartialRange = new AtomicBoolean();
+        var fixtureThreads = Executors.newCachedThreadPool();
+        server.setExecutor(fixtureThreads);
         server.createContext("/", exchange -> {
             try {
                 String type = exchange.getRequestURI().getPath();
@@ -52,8 +62,28 @@ public final class SegmentedDownloaderHostTest {
                     if (type.equals("/bad-range")) end--;
                     int size = end - start + 1;
                     exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + end + "/" + DATA.length);
+                    boolean resumeTest = type.equals("/resume");
+                    boolean drop = resumeTest && start == 0 && disconnected.compareAndSet(false, true);
+                    if (resumeTest && start == 4096) resumedPartialRange.set(true);
+                    if (drop || type.equals("/short")) exchange.getResponseHeaders().set("Connection", "close");
                     exchange.sendResponseHeaders(206, size);
-                    exchange.getResponseBody().write(DATA, start, type.equals("/short") ? size - 1 : size);
+                    if (drop) {
+                        exchange.getResponseBody().write(DATA, start, 4096);
+                        exchange.getResponseBody().flush();
+                    } else if (resumeTest) {
+                        for (int sent = 0; sent < size;) {
+                            int count = Math.min(512, size - sent);
+                            exchange.getResponseBody().write(DATA, start + sent, count);
+                            exchange.getResponseBody().flush();
+                            sent += count;
+                            try { Thread.sleep(25); } catch (InterruptedException stop) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            }
+                        }
+                    } else {
+                        exchange.getResponseBody().write(DATA, start, type.equals("/short") ? size - 1 : size);
+                    }
                 }
             } finally {
                 exchange.close();
@@ -68,9 +98,9 @@ public final class SegmentedDownloaderHostTest {
             var sourceCtor = sourceType.getDeclaredConstructor(URI.class, String.class, String.class);
             sourceCtor.setAccessible(true);
             Method probe = method("probe", sourceType);
-            Method parallel = method("parallel", sourceType, probeType, File.class, AtomicBoolean.class, SegmentedDownloader.Listener.class);
-            Method single = method("single", sourceType, File.class, AtomicBoolean.class, SegmentedDownloader.Listener.class);
-            AtomicBoolean cancelled = new AtomicBoolean();
+            Method parallel = method("parallel", sourceType, probeType, File.class, SegmentedDownloader.TransferControl.class, SegmentedDownloader.Listener.class);
+            Method single = method("single", sourceType, File.class, SegmentedDownloader.TransferControl.class, SegmentedDownloader.Listener.class);
+            SegmentedDownloader.TransferControl cancelled = new SegmentedDownloader.TransferControl();
             Progress progress = new Progress();
             for (String route : new String[]{"/ok", "/bad-range", "/ignore-range", "/short"}) {
                 Object source = sourceCtor.newInstance(URI.create(base + route), null, null);
@@ -89,15 +119,48 @@ public final class SegmentedDownloaderHostTest {
                     }
                 }
             }
+            Object resumeSource = sourceCtor.newInstance(URI.create(base + "/resume"), null, null);
+            Object resumeProbe = probe.invoke(null, resumeSource);
+            var control = new SegmentedDownloader.TransferControl();
+            AtomicLong lastBytes = new AtomicLong();
+            CountDownLatch didPause = new CountDownLatch(1);
+            AtomicBoolean once = new AtomicBoolean();
+            var listener = new SegmentedDownloader.Listener() {
+                @Override public void onProgress(float[] values, int[] states, long bytes, long size, double rate) {
+                    lastBytes.set(bytes);
+                    if (bytes > 0 && bytes < size && once.compareAndSet(false, true)) {
+                        control.setPaused(true);
+                        didPause.countDown();
+                    }
+                }
+                @Override public void onFinished(String message, boolean success) {}
+            };
+            var downloader = Executors.newSingleThreadExecutor();
+            try {
+                var download = downloader.submit(() -> parallel.invoke(null, resumeSource, resumeProbe, stage, control, listener));
+                check(didPause.await(6, TimeUnit.SECONDS), "progress before pause");
+                Thread.sleep(360);
+                long stopped = lastBytes.get();
+                Thread.sleep(450);
+                check(stopped > 0 && stopped < DATA.length && lastBytes.get() == stopped && !download.isDone(),
+                        "byte progress stops while paused");
+                control.setPaused(false);
+                download.get(45, TimeUnit.SECONDS);
+                check(resumedPartialRange.get(), "interrupted range restarts at last written byte");
+                check(lastBytes.get() == DATA.length, "complete progress after resume");
+                check(digest(DATA).equals(digest(Files.readAllBytes(stage.toPath()))), "fixture SHA-256 after resume");
+            } finally {
+                control.cancel();
+                downloader.shutdownNow();
+            }
             Object unknown = sourceCtor.newInstance(URI.create(base + "/unknown"), null, null);
             single.invoke(null, unknown, stage, cancelled, progress);
             check(progress.total == -1 && progress.received == DATA.length, "unknown size reports bytes without percentage");
             for (float fill : progress.segments) check(fill == 0, "unknown-size fill remains empty");
             Object html = sourceCtor.newInstance(URI.create(base + "/html"), null, null);
             expectFailure(single, "IOException", html, stage, cancelled, progress);
-            cancelled.set(true);
+            cancelled.cancel();
             expectFailure(single, "IOException", unknown, stage, cancelled, progress);
-            cancelled.set(false);
             check("YouTube".equals(DownloadSource.providerPage(URI.create("https://m.youtube.com/watch?v=test"))), "YouTube watch page");
             check("Instagram".equals(DownloadSource.providerPage(URI.create("https://www.instagram.com/reel/test"))), "Instagram reel page");
             check("X".equals(DownloadSource.providerPage(URI.create("https://x.com/example/status/1"))), "X post page");
@@ -106,8 +169,13 @@ public final class SegmentedDownloaderHostTest {
             System.out.println("PASS segmented transfers, single-stream fallback, response rejection, media routing and progress.");
         } finally {
             server.stop(0);
+            fixtureThreads.shutdownNow();
             Files.deleteIfExists(stage.toPath());
         }
+    }
+
+    private static String digest(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
     private static Method method(String name, Class<?>... arguments) throws Exception {

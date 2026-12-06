@@ -166,6 +166,10 @@ public class BrowserActivity extends Activity {
         addrRow.addView(goBtn, gLp);
         UiTheme.add(this, root, addrRow, 6);
 
+        UiTheme.add(this, root, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Save bookmark", this::saveBookmark),
+                UiTheme.compactButton(this, "Saved bookmarks", this::showBookmarks)), 4);
+
         // Quick Bookmarks Strip
         HorizontalScrollView bmScroll = new HorizontalScrollView(this);
         bmScroll.setHorizontalScrollBarEnabled(false);
@@ -554,6 +558,60 @@ public class BrowserActivity extends Activity {
         if (fileName != null && !fileName.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_FILENAME, fileName);
         if (mimeType != null && !mimeType.isEmpty()) i.putExtra(DownloadManagerActivity.EXTRA_MIME, mimeType);
         startActivity(i);
+    }
+
+    private static final String BOOKMARK_PREFS = "fs_browser_bookmarks";
+    private static final String BOOKMARK_URLS = "saved_urls";
+
+    private java.util.Set<String> bookmarks() {
+        return new java.util.TreeSet<>(getSharedPreferences(BOOKMARK_PREFS, MODE_PRIVATE)
+                .getStringSet(BOOKMARK_URLS, java.util.Collections.emptySet()));
+    }
+
+    private void persistBookmarks(java.util.Set<String> entries) {
+        getSharedPreferences(BOOKMARK_PREFS, MODE_PRIVATE).edit()
+                .putStringSet(BOOKMARK_URLS, entries).apply();
+    }
+
+    private void saveBookmark() {
+        if (privateMode) {
+            Toast.makeText(this, "Bookmarks are disabled in private mode.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            String url = DownloadSource.webUrl(urlInput.getText().toString().trim()).toASCIIString();
+            if (url.length() > 4096) throw new IllegalArgumentException("Address is too long");
+            java.util.Set<String> entries = bookmarks();
+            if (entries.size() >= 500 && !entries.contains(url)) {
+                Toast.makeText(this, "Remove a bookmark before adding another.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            entries.add(url);
+            persistBookmarks(entries);
+            Toast.makeText(this, "Bookmark saved", Toast.LENGTH_SHORT).show();
+        } catch (IllegalArgumentException invalid) {
+            Toast.makeText(this, "Enter a complete HTTP or HTTPS address first.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showBookmarks() {
+        String[] urls = bookmarks().toArray(new String[0]);
+        AlertDialog.Builder list = new AlertDialog.Builder(this).setTitle("Saved bookmarks")
+                .setNegativeButton("Close", null);
+        if (urls.length == 0) {
+            list.setMessage("No saved bookmarks. Enter a URL and tap Save bookmark.");
+        } else {
+            list.setItems(urls, (dialog, index) -> new AlertDialog.Builder(this)
+                    .setTitle("Bookmark").setMessage(urls[index])
+                    .setPositiveButton("Open", (d, w) -> navigateTo(urls[index], false))
+                    .setNeutralButton("Remove", (d, w) -> {
+                        java.util.Set<String> entries = bookmarks();
+                        entries.remove(urls[index]);
+                        persistBookmarks(entries);
+                        showBookmarks();
+                    }).setNegativeButton("Cancel", null).show());
+        }
+        list.show();
     }
 
     private void addBookmarkChip(LinearLayout row, String label, String url) {
