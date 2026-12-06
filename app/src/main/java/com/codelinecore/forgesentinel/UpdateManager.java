@@ -107,13 +107,22 @@ final class UpdateManager {
             throw new IllegalArgumentException("Enter a GitHub repository as owner/name.");
         String apiOrigin = BuildConfig.UPDATE_SMOKE ? SMOKE_ORIGIN : "https://api.github.com";
         String apiUrl = apiOrigin + "/repos/" + repo + "/releases/latest";
-        HttpURLConnection conn = openApiConn(ctx, apiUrl, currentVersion);
+        HttpURLConnection conn;
+        try {
+            conn = openApiConn(ctx, apiUrl, currentVersion);
+        } catch (java.net.UnknownHostException | java.net.ConnectException | java.net.SocketTimeoutException netEx) {
+            throw new IllegalStateException("Offline or GitHub unreachable. Check your connection and retry.", netEx);
+        }
 
         int code = conn.getResponseCode();
+        String rateRem = conn.getHeaderField("X-RateLimit-Remaining");
         InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
         String body = readAll(stream);
         conn.disconnect();
 
+        if (code == 403 || code == 429 || "0".equals(rateRem)) {
+            throw new IllegalStateException("GitHub API rate limit reached (HTTP " + code + "). Add an optional token in Update Settings or retry later.");
+        }
         if (code >= 200 && code < 300) {
             JSONObject json = new JSONObject(body);
             ReleaseInfo info = parseReleaseObject(ctx, repo, json, currentVersion);
@@ -132,6 +141,9 @@ final class UpdateManager {
         String listBody = readAll(listStream);
         listConn.disconnect();
 
+        if (listCode == 403 || listCode == 429) {
+            throw new IllegalStateException("GitHub API rate limit reached (HTTP " + listCode + "). Add an optional token in Update Settings or retry later.");
+        }
         if (listCode == 404) {
             throw new IllegalStateException("No published release found for " + repo + ".");
         }

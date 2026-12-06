@@ -416,7 +416,7 @@ public class MainActivity extends Activity {
         updateSegmentBar = new SegmentProgressView(this);
         updateSegmentBar.setVisibility(View.GONE);
         UiTheme.add(this, updateCard, updateSegmentBar, 8);
-        updateActionBtn = UiTheme.primaryButton(this, "Check for updates", this::onUpdateButtonClick);
+        updateActionBtn = UiTheme.primaryButton(this, "Check for Updates", this::onUpdateButtonClick);
         UiTheme.add(this, updateCard, updateActionBtn, 6);
         UiTheme.add(this, updateCard, UiTheme.compactButton(this, "Update source settings", this::showUpdateRepoDialog), 0);
         UiTheme.add(this, pane, updateCard, 10);
@@ -1428,6 +1428,7 @@ public class MainActivity extends Activity {
         if (!silent && updateBadge != null) {
             UiTheme.updateBadge(this, updateBadge, "CHECKING", UiTheme.ORANGE);
             updateStatusText.setText("Checking " + UpdateManager.getRepo(this) + "…");
+            updateActionBtn.setText("Checking...");
             updateActionBtn.setEnabled(false);
         }
 
@@ -1439,15 +1440,15 @@ public class MainActivity extends Activity {
                     availableRelease = info;
                     if (updateActionBtn != null) updateActionBtn.setEnabled(true);
                     if (info.updateAvailable) {
-                        UiTheme.updateBadge(this, updateBadge, "UPDATE READY", UiTheme.ORANGE);
-                        updateStatusText.setText("New release " + info.tagName + " available (" + info.apkName + ").");
-                        updateActionBtn.setText("✨ Update to " + info.tagName + " (one-press)");
+                        UiTheme.updateBadge(this, updateBadge, "Update Available: " + info.tagName, UiTheme.ORANGE);
+                        updateStatusText.setText("New release " + info.tagName + " ready (" + info.apkName + ").");
+                        updateActionBtn.setText("Update to " + info.tagName);
                         startUpdateButtonShine();
                     } else {
                         stopUpdateButtonShine();
                         UiTheme.updateBadge(this, updateBadge, "UP TO DATE", UiTheme.GREEN);
                         updateStatusText.setText("You are on the latest release (" + appVersion + ").");
-                        updateActionBtn.setText("Check for updates");
+                        updateActionBtn.setText("Up to Date");
                     }
                 });
             } catch (Exception e) {
@@ -1455,8 +1456,9 @@ public class MainActivity extends Activity {
                     updateBusy = false;
                     if (updateActionBtn != null) updateActionBtn.setEnabled(true);
                     if (!silent && updateBadge != null) {
-                        UiTheme.updateBadge(this, updateBadge, "ERROR", UiTheme.AMBER);
+                        UiTheme.updateBadge(this, updateBadge, "RETRY", UiTheme.AMBER);
                         updateStatusText.setText(e.getMessage() != null ? e.getMessage() : "Update check failed.");
+                        updateActionBtn.setText("Retry Update Check");
                     }
                 });
             }
@@ -1470,6 +1472,7 @@ public class MainActivity extends Activity {
         updateSegmentBar.reset();
         updateSegmentBar.setVisibility(View.VISIBLE);
         updateActionBtn.setEnabled(false);
+        updateActionBtn.setText("Downloading (0%)");
         updateStatusText.setText("Downloading " + release.apkName + "…");
 
         updateExecutor.execute(() -> {
@@ -1479,6 +1482,7 @@ public class MainActivity extends Activity {
                     public void onProgress(int percent, long downloadedBytes, long totalBytes) {
                         handler.post(() -> {
                             updateSegmentBar.setOverallPercent(percent);
+                            updateActionBtn.setText("Downloading (" + percent + "%)");
                             updateStatusText.setText("Downloading " + release.tagName + " (" + percent + "%)…");
                         });
                     }
@@ -1490,8 +1494,9 @@ public class MainActivity extends Activity {
                     updateBusy = false;
                     updateSegmentBar.setOverallPercent(100);
                     updateActionBtn.setEnabled(true);
+                    updateActionBtn.setText("Installing & Restarting...");
                     UiTheme.updateBadge(this, updateBadge, "READY TO INSTALL", UiTheme.GREEN);
-                    updateStatusText.setText("Downloaded " + release.tagName + ". Launching installer…");
+                    updateStatusText.setText("Verified " + release.tagName + ". Installing…");
                     launchApkInstaller(apkUri);
                 });
             } catch (Exception e) {
@@ -1499,6 +1504,7 @@ public class MainActivity extends Activity {
                     updateBusy = false;
                     updateSegmentBar.setVisibility(View.GONE);
                     updateActionBtn.setEnabled(true);
+                    updateActionBtn.setText("Retry Update");
                     UiTheme.updateBadge(this, updateBadge, "FAILED", UiTheme.RED);
                     updateStatusText.setText(e.getMessage() != null ? e.getMessage() : "Update download failed.");
                 });
@@ -1538,13 +1544,19 @@ public class MainActivity extends Activity {
         EditText repoInput = new EditText(this);
         repoInput.setHint("owner/repo (e.g. Beans-Melon/Forge-Sentinel-Mobile)");
         repoInput.setText(UpdateManager.getRepo(this));
-        box.addView(repoInput);
+        UiTheme.add(this, box, repoInput, 8);
+
+        EditText tokenInput = new EditText(this);
+        tokenInput.setHint("Optional GitHub token (private repos / higher rate limit)");
+        tokenInput.setText(UpdateManager.getToken(this));
+        tokenInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(tokenInput);
 
         new AlertDialog.Builder(this)
                 .setTitle("GitHub update source")
                 .setView(box)
                 .setPositiveButton("Save & check", (d, w) -> {
-                    UpdateManager.setConfig(this, repoInput.getText().toString(), "");
+                    UpdateManager.setConfig(this, repoInput.getText().toString(), tokenInput.getText().toString());
                     availableRelease = null;
                     checkForUpdates(false);
                 })
