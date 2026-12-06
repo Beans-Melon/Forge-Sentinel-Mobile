@@ -110,7 +110,20 @@ def overview(package, name):
     start(package)
 
     def opened():
-        for node in hierarchy().iter("node"):
+        nodes = list(hierarchy().iter("node"))
+        # A sideloaded update can show Android's restricted-SMS notice on launch.
+        # Acknowledge the denial without granting SMS access.
+        if any("permissioncontroller" in node.get("package", "")
+               and node.get("text", "").casefold() == "app was denied access to sms"
+               for node in nodes):
+            for node in nodes:
+                if ("permissioncontroller" in node.get("package", "")
+                        and node.get("resource-id") == "android:id/button1"
+                        and node.get("text", "").casefold() == "ok"):
+                    tap(node)
+                    print("Acknowledged Android's restricted-SMS denial.", flush=True)
+                    return False
+        for node in nodes:
             label = node.get("text", "")
             if label.casefold() == "skip for now" or (
                 "permissioncontroller" in node.get("package", "")
@@ -272,6 +285,7 @@ def update_smoke(previous, candidate, build_tools, report):
     assert_bookmark()
     overview(SMOKE_PACKAGE, new[2])
     assert locate(SETTING, swipe=True).attrib["checked"] == changed, "Setting changed during update"
+    print("PASS installed candidate retained the bookmark and setting.", flush=True)
     report["in_app_update"] = {"status": "passed", "previous": old[2], "candidate": new[2],
                                "bookmark_retained": True, "setting_retained": True,
                                "signing": "shared disposable runner debug key"}
