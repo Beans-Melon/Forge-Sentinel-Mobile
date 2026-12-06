@@ -398,8 +398,9 @@ public class MainActivity extends Activity {
                 UiTheme.primaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
                 UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 6);
         UiTheme.add(this, pane, UiTheme.row2(this,
-                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog),
-                UiTheme.secondaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY))), 10);
+                UiTheme.secondaryButton(this, "FS Scanner →", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
+                UiTheme.secondaryButton(this, "File Manager →", this::openFileManagerDialog)), 6);
+        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)), 10);
 
         LinearLayout updateCard = UiTheme.card(this);
         LinearLayout updateHeader = UiTheme.horizontal(this);
@@ -632,18 +633,20 @@ public class MainActivity extends Activity {
         LinearLayout suiteCard = UiTheme.card(this);
         UiTheme.add(this, suiteCard, UiTheme.text(this, "PRODUCTIVITY & CONVERTERS", 12, UiTheme.TEXT_MUTED, true), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "Calculator & Units", this::openCalculatorDialog),
+                UiTheme.primaryButton(this, "FS Scanner (PDF/ID)", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
                 UiTheme.primaryButton(this, "Images → PDF", this::startImagesToPdf)), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "New Text / Note", () -> openTextEditorDialog("Untitled.txt", "", null, null)),
-                UiTheme.compactButton(this, "Open Text → PDF", this::pickTextFileForEditor)), 8);
+                UiTheme.compactButton(this, "Calculator & Units", this::openCalculatorDialog),
+                UiTheme.compactButton(this, "New Text / Note", () -> openTextEditorDialog("Untitled.txt", "", null, null))), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash),
-                UiTheme.compactButton(this, "Dead-Pixel Test", this::launchDeadPixelTest)), 8);
+                UiTheme.compactButton(this, "Open Text → PDF", this::pickTextFileForEditor),
+                UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash)), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Password Generator", this::openPasswordGeneratorDialog),
-                UiTheme.compactButton(this, "APK Backup / Export", this::openApkExtractorDialog)), 8);
-        UiTheme.add(this, suiteCard, UiTheme.compactButton(this, "Voice Memo Recorder (.m4a)", this::openVoiceRecorderDialog), 0);
+                UiTheme.compactButton(this, "Dead-Pixel Test", this::launchDeadPixelTest),
+                UiTheme.compactButton(this, "Password Generator", this::openPasswordGeneratorDialog)), 8);
+        UiTheme.add(this, suiteCard, UiTheme.row2(this,
+                UiTheme.compactButton(this, "APK Backup / Export", this::openApkExtractorDialog),
+                UiTheme.compactButton(this, "Voice Memo (.m4a)", this::openVoiceRecorderDialog)), 0);
         UiTheme.add(this, pane, suiteCard, 10);
 
         LinearLayout netCard = UiTheme.card(this);

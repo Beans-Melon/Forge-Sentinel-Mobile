@@ -38,6 +38,15 @@ public final class ApkFileProvider extends ContentProvider {
                 .build();
     }
 
+    static Uri uriForScanFile(String packageName, String fileName) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority(packageName + AUTHORITY_SUFFIX)
+                .appendPath("scans")
+                .appendPath(fileName)
+                .build();
+    }
+
     @Override
     public boolean onCreate() {
         return true;
@@ -64,7 +73,9 @@ public final class ApkFileProvider extends ContentProvider {
     public String getType(Uri uri) {
         String path = uri != null ? uri.getPath() : null;
         if (path != null) {
+            if (path.endsWith(".pdf")) return "application/pdf";
             if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
+            if (path.endsWith(".png")) return "image/png";
             if (path.endsWith(".mp4")) return "video/mp4";
             if (path.endsWith(".txt")) return "text/plain";
         }
@@ -73,12 +84,22 @@ public final class ApkFileProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode)) {
+        java.util.List<String> segs = uri != null ? uri.getPathSegments() : null;
+        boolean isScan = segs != null && segs.size() == 2 && "scans".equals(segs.get(0));
+        if (!isScan && !"r".equals(mode)) {
             throw new SecurityException("Read-only provider");
         }
         File file = resolveApkFile(uri);
-        if (file == null || !file.exists()) {
-            throw new FileNotFoundException("Update APK not found");
+        if (file == null) {
+            throw new FileNotFoundException("File not found");
+        }
+        if (isScan && mode != null && mode.contains("w")) {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
+        }
+        if (!file.exists()) {
+            throw new FileNotFoundException("File not found");
         }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
@@ -111,6 +132,9 @@ public final class ApkFileProvider extends ContentProvider {
         if (segs.size() == 3 && "intruder_evidence".equals(segs.get(0))) {
             File base = new File(new File(getContext().getFilesDir(), "intruder_evidence"), segs.get(1));
             return new File(base, segs.get(2));
+        }
+        if (segs.size() == 2 && "scans".equals(segs.get(0))) {
+            return new File(new File(getContext().getFilesDir(), "scans"), segs.get(1));
         }
         return null;
     }
