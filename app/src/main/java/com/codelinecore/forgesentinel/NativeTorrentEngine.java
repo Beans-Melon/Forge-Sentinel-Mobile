@@ -114,6 +114,10 @@ final class NativeTorrentEngine {
             sp.connectionsLimit(powerSave ? 48 : 120);
             sp.activeDownloads(powerSave ? 3 : 6);
             sp.uploadRateLimit(128 * 1024);
+            int dlLimitKbps = appContext != null ? new DownloadProEngine(appContext).getSpeedLimitKbps() : 0;
+            if (dlLimitKbps > 0) {
+                sp.downloadRateLimit(dlLimitKbps * 1024);
+            }
 
             sessionManager.addListener(new AlertListener() {
                 @Override
@@ -175,6 +179,14 @@ final class NativeTorrentEngine {
         File dir = new File(ext != null ? ext : ctx.getFilesDir(), "Torrents");
         if (!dir.exists()) dir.mkdirs();
         return dir;
+    }
+
+    synchronized void applySpeedLimit(int kbps) {
+        if (sessionManager != null && started) {
+            SettingsPack sp = new SettingsPack();
+            sp.downloadRateLimit(kbps > 0 ? kbps * 1024 : 0);
+            sessionManager.applySettings(sp);
+        }
     }
 
     synchronized void startMagnet(Context ctx, String magnetUri) {
