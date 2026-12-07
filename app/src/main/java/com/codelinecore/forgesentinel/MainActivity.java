@@ -412,7 +412,8 @@ public class MainActivity extends Activity {
                 UiTheme.secondaryButton(this, "FS Scanner →", () -> startActivity(new Intent(this, DocumentScannerActivity.class)))), 6);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
                 UiTheme.compactButton(this, "File Manager →", this::openFileManagerDialog),
-                UiTheme.compactButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY))), 0);
+                UiTheme.compactButton(this, "FS App Locker →", () -> startActivity(new Intent(this, AppLockActivity.class)))), 6);
+        UiTheme.add(this, suiteCard, UiTheme.compactButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)), 0);
         UiTheme.add(this, pane, suiteCard, 10);
 
         LinearLayout updateCard = UiTheme.card(this);
@@ -647,22 +648,13 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, fmCard, 10);
 
         LinearLayout suiteCard = UiTheme.card(this);
-        UiTheme.add(this, suiteCard, UiTheme.text(this, "PRODUCTIVITY & CONVERTERS", 12, UiTheme.TEXT_MUTED, true), 8);
+        UiTheme.add(this, suiteCard, UiTheme.text(this, "UTILITIES & CONVERTERS", 12, UiTheme.TEXT_MUTED, true), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
                 UiTheme.primaryButton(this, "FS Scanner (PDF/ID)", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
                 UiTheme.primaryButton(this, "Images → PDF", this::startImagesToPdf)), 8);
         UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Calculator & Units", this::openCalculatorDialog),
-                UiTheme.compactButton(this, "New Text / Note", () -> openTextEditorDialog("Untitled.txt", "", null, null))), 8);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Open Text → PDF", this::pickTextFileForEditor),
-                UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash)), 8);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Dead-Pixel Test", this::launchDeadPixelTest),
-                UiTheme.compactButton(this, "Password Generator", this::openPasswordGeneratorDialog)), 8);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "APK Backup / Export", this::openApkExtractorDialog),
-                UiTheme.compactButton(this, "Voice Memo (.m4a)", this::openVoiceRecorderDialog)), 0);
+                UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash),
+                UiTheme.compactButton(this, "APK Backup / Export", this::openApkExtractorDialog)), 0);
         UiTheme.add(this, pane, suiteCard, 10);
 
         LinearLayout netCard = UiTheme.card(this);
@@ -779,7 +771,9 @@ public class MainActivity extends Activity {
         UiTheme.add(this, guardCard, UiTheme.row2(this,
                 UiTheme.compactButton(this, "Link Safety Scanner", this::showLinkSafetyDialog),
                 UiTheme.compactButton(this, "Evidence Log", this::showIntruderEvidenceDialog)), 8);
-        UiTheme.add(this, guardCard, UiTheme.primaryButton(this, "Test Intruder Capture now", this::triggerTestIntruderCapture), 0);
+        UiTheme.add(this, guardCard, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "FS App Locker →", () -> startActivity(new Intent(this, AppLockActivity.class))),
+                UiTheme.primaryButton(this, "Test Intruder Capture", this::triggerTestIntruderCapture)), 0);
         UiTheme.add(this, pane, guardCard, 14);
 
         UiTheme.add(this, pane, UiTheme.text(this, "Security posture audit", 22, UiTheme.TEXT_PRIMARY, true), 10);

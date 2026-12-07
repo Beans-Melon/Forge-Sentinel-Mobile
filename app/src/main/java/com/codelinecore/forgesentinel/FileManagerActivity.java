@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
@@ -13,6 +14,7 @@ import android.os.Environment;
 import android.os.StatFs;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -20,6 +22,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -32,29 +35,65 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Full-screen File Manager for Forge Sentinel Mobile with quick-jump shortcuts,
- * live search, sort toggle, folder/file creation, duplicate, rename, delete,
- * SHA-256/MD5 hashing, text editor, and PDF export.
+ * FS File Manager Pro (Solid Explorer-inspired):
+ * - Dual-Pane workspace (Pane A / Pane B + Split View) with 1-tap Copy/Move to Other Pane
+ * - Multi-select batch Copy, Move, Zip, AES-256-GCM Encrypt/Decrypt, Delete
+ * - Built-in ZIP archive browser & Zip-Slip-safe extractor
+ * - Storage Analyzer (recursive folder size breakdown)
+ * - Deep recursive search, Show Hidden (.*), Sort (Name/Size/Date), and Bookmarks
+ * - Seamless handoff to FS Media Player, Native Torrent Engine, Text Editor & PDF Export
  */
 public class FileManagerActivity extends Activity {
+
+    private static final String PREFS_BOOKMARKS = "fs_fm_bookmarks";
+
+    private enum SortMode { NAME, SIZE, DATE }
+
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
-    private File currentDir;
+    private final Set<String> selectedPaths = new LinkedHashSet<>();
+    private final List<File> clipboardFiles = new ArrayList<>();
+    private boolean clipboardCut = false;
+
+    private File dirA;
+    private File dirB;
+    private boolean activePaneB = false;
+    private boolean dualSplit = false;
+    private boolean multiSelectMode = false;
+    private boolean showHidden = false;
+    private boolean deepSearch = false;
+    private SortMode sortMode = SortMode.NAME;
     private String searchQuery = "";
-    private boolean sortBySize = false;
 
     private TextView storageBadge;
     private TextView pathText;
     private LinearLayout permissionBanner;
-    private LinearLayout fileListContainer;
+    private LinearLayout chipsContainer;
+    private LinearLayout batchBar;
+    private LinearLayout pasteBar;
+    private TextView pasteInfoText;
+    private LinearLayout panesRow;
+    private LinearLayout listA;
+    private LinearLayout listB;
+    private ScrollView scrollB;
+
+    private Button paneABtn;
+    private Button paneBBtn;
+    private Button dualBtn;
+    private Button selectModeBtn;
     private Button sortBtn;
+    private Button hiddenBtn;
+    private Button deepBtn;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -62,100 +101,156 @@ public class FileManagerActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
-        currentDir = Environment.isExternalStorageManager()
+        File rootDir = Environment.isExternalStorageManager()
                 ? Environment.getExternalStorageDirectory()
                 : getFilesDir();
+        dirA = rootDir;
+        File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        dirB = (dl != null && dl.exists()) ? dl : rootDir;
 
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
-        UiTheme.insetRoot(root, 14, 10, 14);
+        UiTheme.insetRoot(root, 12, 10, 12);
 
         // Top App Bar
         LinearLayout topBar = UiTheme.horizontal(this);
-        Button backBtn = UiTheme.compactButton(this, "← Back", this::finish);
-        topBar.addView(backBtn);
-        topBar.addView(UiTheme.brandIcon(this, 26));
-
-        TextView title = UiTheme.text(this, "File Manager", 18, UiTheme.TEXT_PRIMARY, true);
-        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        topBar.addView(title, tLp);
-
+        topBar.addView(UiTheme.compactButton(this, "← Back", this::finish));
+        topBar.addView(UiTheme.brandIcon(this, 24));
+        TextView title = UiTheme.text(this, " FS File Manager", 17, UiTheme.TEXT_PRIMARY, true);
+        topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         storageBadge = UiTheme.badge(this, "STORAGE", UiTheme.ORANGE);
-        storageBadge.setGravity(android.view.Gravity.END);
-        UiTheme.add(this, root, topBar, 6);
-        LinearLayout storageRow = UiTheme.horizontal(this);
-        storageRow.setGravity(android.view.Gravity.END);
-        storageRow.addView(storageBadge);
-        UiTheme.add(this, root, storageRow, 2);
+        topBar.addView(storageBadge);
+        UiTheme.add(this, root, topBar, 2);
         root.addView(UiTheme.divider(this));
 
-        // Quick-Jump Storage Chips
+        // Dual-Pane Switcher Row
+        LinearLayout paneBar = UiTheme.horizontal(this);
+        paneABtn = UiTheme.compactButton(this, "Pane A", () -> switchPane(false));
+        paneBBtn = UiTheme.compactButton(this, "Pane B", () -> switchPane(true));
+        dualBtn = UiTheme.compactButton(this, "Dual: Off", this::toggleDualSplit);
+        selectModeBtn = UiTheme.compactButton(this, "Select", this::toggleMultiSelect);
+        Button analyzeBtn = UiTheme.compactButton(this, "Analyze", this::runStorageAnalyzer);
+
+        addWeighted(paneBar, paneABtn, 4);
+        addWeighted(paneBar, paneBBtn, 4);
+        addWeighted(paneBar, dualBtn, 4);
+        addWeighted(paneBar, selectModeBtn, 4);
+        addWeighted(paneBar, analyzeBtn, 0);
+        UiTheme.add(this, root, paneBar, 6);
+
+        // Quick-Jump Storage & Bookmark Chips
         HorizontalScrollView chipsScroll = new HorizontalScrollView(this);
         chipsScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips = UiTheme.horizontal(this);
-        addQuickChip(chips, "Internal", Environment.getExternalStorageDirectory());
-        addQuickChip(chips, "Downloads", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
-        addQuickChip(chips, "Documents", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS));
-        addQuickChip(chips, "Pictures", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES));
-        addQuickChip(chips, "DCIM", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM));
-        addQuickChip(chips, "App Files", getFilesDir());
-        chipsScroll.addView(chips);
-        UiTheme.add(this, root, chipsScroll, 8);
+        chipsContainer = UiTheme.horizontal(this);
+        chipsScroll.addView(chipsContainer);
+        UiTheme.add(this, root, chipsScroll, 6);
+        rebuildChips();
 
-        // Permission Banner (shown if All Files Access is not yet granted)
+        // Permission Banner
         permissionBanner = UiTheme.card(this);
         UiTheme.add(this, permissionBanner, UiTheme.text(this,
-                "Grant 'All files access' to browse Internal Storage, Downloads, and Documents.",
+                "Grant 'All files access' for full Internal Storage, Dual-Pane & Archive access.",
                 12, UiTheme.AMBER, false), 6);
         UiTheme.add(this, permissionBanner, UiTheme.primaryButton(this, "Grant All Files Access", this::requestAllFilesAccess), 0);
-        UiTheme.add(this, root, permissionBanner, 8);
+        UiTheme.add(this, root, permissionBanner, 6);
 
-        // Search box
+        // Search + Deep/Hidden toggles
+        LinearLayout searchRow = UiTheme.horizontal(this);
         EditText searchInput = new EditText(this);
-        searchInput.setHint("Search files in current folder…");
+        searchInput.setHint("Search files…");
         searchInput.setTextColor(UiTheme.TEXT_PRIMARY);
         searchInput.setHintTextColor(UiTheme.TEXT_MUTED);
-        searchInput.setTextSize(14);
-        searchInput.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 9), UiTheme.dp(this, 12), UiTheme.dp(this, 9));
+        searchInput.setTextSize(13);
+        searchInput.setSingleLine(true);
+        searchInput.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8));
         searchInput.setBackground(UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 10, this));
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 searchQuery = s != null ? s.toString().trim().toLowerCase(Locale.US) : "";
-                renderDirectory();
+                renderAll();
             }
             @Override public void afterTextChanged(Editable s) {}
         });
-        UiTheme.add(this, root, searchInput, 8);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        sLp.rightMargin = UiTheme.dp(this, 6);
+        searchRow.addView(searchInput, sLp);
 
-        // Breadcrumb + Toolbar
-        pathText = UiTheme.text(this, currentDir.getAbsolutePath(), 12, UiTheme.ORANGE, true);
-        UiTheme.add(this, root, pathText, 6);
+        deepBtn = UiTheme.compactButton(this, "Deep: Off", this::toggleDeepSearch);
+        hiddenBtn = UiTheme.compactButton(this, ".* Off", this::toggleHidden);
+        searchRow.addView(deepBtn);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hLp.leftMargin = UiTheme.dp(this, 4);
+        searchRow.addView(hiddenBtn, hLp);
+        UiTheme.add(this, root, searchRow, 6);
+
+        // Path + Toolbar
+        pathText = UiTheme.text(this, dirA.getAbsolutePath(), 11, UiTheme.ORANGE, true);
+        UiTheme.add(this, root, pathText, 4);
 
         LinearLayout toolbar = UiTheme.horizontal(this);
-        Button upBtn = UiTheme.compactButton(this, "↑ Up", this::navigateUp);
-        Button newDirBtn = UiTheme.compactButton(this, "+ Folder", this::createNewFolder);
-        Button newFileBtn = UiTheme.compactButton(this, "+ File", this::createNewFile);
-        sortBtn = UiTheme.compactButton(this, "Sort: Name", this::toggleSort);
+        addWeighted(toolbar, UiTheme.compactButton(this, "↑ Up", this::navigateUp), 4);
+        addWeighted(toolbar, UiTheme.compactButton(this, "+ Dir", this::createNewFolder), 4);
+        addWeighted(toolbar, UiTheme.compactButton(this, "+ File", this::createNewFile), 4);
+        sortBtn = UiTheme.compactButton(this, "Sort: Name", this::cycleSort);
+        addWeighted(toolbar, sortBtn, 4);
+        addWeighted(toolbar, UiTheme.compactButton(this, "★ Pin", this::pinCurrentFolder), 0);
+        UiTheme.add(this, root, toolbar, 6);
 
-        Button[] tools = {upBtn, newDirBtn, newFileBtn, sortBtn};
-        for (int i = 0; i < tools.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = UiTheme.dp(this, 6);
-            toolbar.addView(tools[i], lp);
-        }
-        UiTheme.add(this, root, toolbar, 10);
+        // Multi-Select Batch Action Bar
+        batchBar = UiTheme.vertical(this);
+        batchBar.setVisibility(View.GONE);
+        LinearLayout bRow1 = UiTheme.horizontal(this);
+        addWeighted(bRow1, UiTheme.compactButton(this, "Copy", () -> stageClipboard(false)), 4);
+        addWeighted(bRow1, UiTheme.compactButton(this, "Cut", () -> stageClipboard(true)), 4);
+        addWeighted(bRow1, UiTheme.compactButton(this, "Zip", this::zipSelected), 4);
+        addWeighted(bRow1, UiTheme.compactButton(this, "Encrypt", this::encryptSelected), 0);
+        UiTheme.add(this, batchBar, bRow1, 4);
+        LinearLayout bRow2 = UiTheme.horizontal(this);
+        addWeighted(bRow2, UiTheme.compactButton(this, "To Other Pane", this::copySelectedToOtherPane), 4);
+        addWeighted(bRow2, UiTheme.compactButton(this, "Delete", this::deleteSelected), 4);
+        addWeighted(bRow2, UiTheme.compactButton(this, "Done", this::clearMultiSelect), 0);
+        UiTheme.add(this, batchBar, bRow2, 0);
+        UiTheme.add(this, root, batchBar, 6);
 
-        // Full-height File List
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        fileListContainer = UiTheme.vertical(this);
-        scroll.addView(fileListContainer);
-        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(scroll, listLp);
+        // Clipboard Paste Bar
+        pasteBar = UiTheme.horizontal(this);
+        pasteBar.setVisibility(View.GONE);
+        pasteInfoText = UiTheme.text(this, "0 items", 12, UiTheme.TEXT_PRIMARY, true);
+        pasteBar.addView(pasteInfoText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        pasteBar.addView(UiTheme.primaryButton(this, "Paste Here", this::pasteClipboardHere));
+        Button clrClip = UiTheme.compactButton(this, "✕", () -> {
+            clipboardFiles.clear();
+            pasteBar.setVisibility(View.GONE);
+        });
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cLp.leftMargin = UiTheme.dp(this, 6);
+        pasteBar.addView(clrClip, cLp);
+        UiTheme.add(this, root, pasteBar, 6);
+
+        // Dual Pane Container
+        panesRow = UiTheme.horizontal(this);
+        ScrollView scrollA = new ScrollView(this);
+        scrollA.setFillViewport(true);
+        listA = UiTheme.vertical(this);
+        scrollA.addView(listA);
+
+        scrollB = new ScrollView(this);
+        scrollB.setFillViewport(true);
+        listB = UiTheme.vertical(this);
+        scrollB.addView(listB);
+        scrollB.setVisibility(View.GONE);
+
+        panesRow.addView(scrollA, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        bLp.leftMargin = UiTheme.dp(this, 6);
+        panesRow.addView(scrollB, bLp);
+
+        root.addView(panesRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(root);
+        updatePaneButtons();
     }
 
     @Override
@@ -163,24 +258,97 @@ public class FileManagerActivity extends Activity {
         super.onResume();
         refreshStorageBadge();
         permissionBanner.setVisibility(Environment.isExternalStorageManager() ? View.GONE : View.VISIBLE);
-        renderDirectory();
+        renderAll();
+    }
+
+    private File getActiveDir() {
+        return activePaneB ? dirB : dirA;
+    }
+
+    private void setActiveDir(File dir) {
+        if (activePaneB) dirB = dir;
+        else dirA = dir;
+    }
+
+    private File getOtherDir() {
+        return activePaneB ? dirA : dirB;
+    }
+
+    private void switchPane(boolean paneB) {
+        activePaneB = paneB;
+        updatePaneButtons();
+        renderAll();
+    }
+
+    private void toggleDualSplit() {
+        dualSplit = !dualSplit;
+        dualBtn.setText(dualSplit ? "Dual: On" : "Dual: Off");
+        scrollB.setVisibility(dualSplit ? View.VISIBLE : View.GONE);
+        renderAll();
+    }
+
+    private void updatePaneButtons() {
+        paneABtn.setBackground(UiTheme.outlinedRounded(
+                !activePaneB ? UiTheme.ORANGE : UiTheme.CARD_ALT,
+                !activePaneB ? UiTheme.ORANGE : UiTheme.BORDER, 8, this));
+        paneBBtn.setBackground(UiTheme.outlinedRounded(
+                activePaneB ? UiTheme.ORANGE : UiTheme.CARD_ALT,
+                activePaneB ? UiTheme.ORANGE : UiTheme.BORDER, 8, this));
+    }
+
+    private void rebuildChips() {
+        chipsContainer.removeAllViews();
+        addQuickChip(chipsContainer, "Internal", Environment.getExternalStorageDirectory());
+        addQuickChip(chipsContainer, "Downloads", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
+        addQuickChip(chipsContainer, "Documents", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS));
+        addQuickChip(chipsContainer, "Pictures", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES));
+        addQuickChip(chipsContainer, "App Files", getFilesDir());
+
+        SharedPreferences sp = getSharedPreferences(PREFS_BOOKMARKS, MODE_PRIVATE);
+        Set<String> pins = sp.getStringSet("pins", Collections.emptySet());
+        for (String path : pins) {
+            File f = new File(path);
+            if (f.exists() && f.isDirectory()) {
+                addQuickChip(chipsContainer, "★ " + f.getName(), f);
+            }
+        }
+    }
+
+    private void pinCurrentFolder() {
+        File cur = getActiveDir();
+        SharedPreferences sp = getSharedPreferences(PREFS_BOOKMARKS, MODE_PRIVATE);
+        Set<String> pins = new HashSet<>(sp.getStringSet("pins", Collections.emptySet()));
+        String p = cur.getAbsolutePath();
+        if (pins.contains(p)) {
+            pins.remove(p);
+            Toast.makeText(this, "Removed bookmark: " + cur.getName(), Toast.LENGTH_SHORT).show();
+        } else {
+            pins.add(p);
+            Toast.makeText(this, "Pinned: " + cur.getName(), Toast.LENGTH_SHORT).show();
+        }
+        sp.edit().putStringSet("pins", pins).apply();
+        rebuildChips();
     }
 
     private void addQuickChip(LinearLayout parent, String label, File target) {
         Button chip = UiTheme.compactButton(this, label, () -> {
             if (target != null && target.exists()) {
-                currentDir = target;
-                renderDirectory();
+                setActiveDir(target);
+                renderAll();
             } else {
                 Toast.makeText(this, label + " folder not accessible", Toast.LENGTH_SHORT).show();
             }
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = UiTheme.dp(this, 6);
         parent.addView(chip, lp);
+    }
+
+    private void addWeighted(LinearLayout row, View v, int rightMarginDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (rightMarginDp > 0) lp.rightMargin = UiTheme.dp(this, rightMarginDp);
+        row.addView(v, lp);
     }
 
     private void refreshStorageBadge() {
@@ -204,46 +372,92 @@ public class FileManagerActivity extends Activity {
     }
 
     private void navigateUp() {
-        File parent = currentDir.getParentFile();
+        File parent = getActiveDir().getParentFile();
         if (parent != null && parent.canRead()) {
-            currentDir = parent;
-            renderDirectory();
+            setActiveDir(parent);
+            renderAll();
         } else {
             Toast.makeText(this, "At root directory", Toast.LENGTH_SHORT).show();
         }
     }
 
-    private void toggleSort() {
-        sortBySize = !sortBySize;
-        sortBtn.setText(sortBySize ? "Sort: Size" : "Sort: Name");
-        renderDirectory();
+    private void cycleSort() {
+        SortMode[] all = SortMode.values();
+        sortMode = all[(sortMode.ordinal() + 1) % all.length];
+        sortBtn.setText("Sort: " + (sortMode == SortMode.NAME ? "Name" : (sortMode == SortMode.SIZE ? "Size" : "Date")));
+        renderAll();
     }
 
-    private void renderDirectory() {
-        pathText.setText(currentDir.getAbsolutePath());
-        fileListContainer.removeAllViews();
+    private void toggleHidden() {
+        showHidden = !showHidden;
+        hiddenBtn.setText(showHidden ? ".* On" : ".* Off");
+        renderAll();
+    }
 
-        File[] raw = currentDir.listFiles();
-        if (raw == null) {
-            LinearLayout card = UiTheme.card(this);
-            UiTheme.add(this, card, UiTheme.text(this,
-                    "Cannot read this folder. Grant 'All files access' or tap App Files above.",
-                    13, UiTheme.AMBER, false), 0);
-            UiTheme.add(this, fileListContainer, card, 8);
-            return;
+    private void toggleDeepSearch() {
+        deepSearch = !deepSearch;
+        deepBtn.setText(deepSearch ? "Deep: On" : "Deep: Off");
+        renderAll();
+    }
+
+    private void toggleMultiSelect() {
+        multiSelectMode = !multiSelectMode;
+        if (!multiSelectMode) selectedPaths.clear();
+        selectModeBtn.setText(multiSelectMode ? "Cancel" : "Select");
+        batchBar.setVisibility(multiSelectMode ? View.VISIBLE : View.GONE);
+        renderAll();
+    }
+
+    private void clearMultiSelect() {
+        multiSelectMode = false;
+        selectedPaths.clear();
+        selectModeBtn.setText("Select");
+        batchBar.setVisibility(View.GONE);
+        renderAll();
+    }
+
+    private void renderAll() {
+        File active = getActiveDir();
+        pathText.setText((activePaneB ? "[Pane B] " : "[Pane A] ") + active.getAbsolutePath());
+        if (dualSplit) {
+            renderPane(dirA, listA, false);
+            renderPane(dirB, listB, true);
+        } else {
+            renderPane(active, listA, activePaneB);
         }
+    }
+
+    private void renderPane(File dir, LinearLayout container, boolean isPaneB) {
+        container.removeAllViews();
 
         List<File> items = new ArrayList<>();
-        for (File f : raw) {
-            if (searchQuery.isEmpty() || f.getName().toLowerCase(Locale.US).contains(searchQuery)) {
-                items.add(f);
+        if (deepSearch && !searchQuery.isEmpty()) {
+            FileOpsPro.deepSearch(dir, searchQuery, items, 150, 0);
+        } else {
+            File[] raw = dir.listFiles();
+            if (raw == null) {
+                LinearLayout card = UiTheme.card(this);
+                UiTheme.add(this, card, UiTheme.text(this,
+                        "Cannot read folder. Grant 'All files access' or tap App Files.",
+                        12, UiTheme.AMBER, false), 0);
+                UiTheme.add(this, container, card, 6);
+                return;
+            }
+            for (File f : raw) {
+                if (!showHidden && f.getName().startsWith(".")) continue;
+                if (searchQuery.isEmpty() || f.getName().toLowerCase(Locale.US).contains(searchQuery)) {
+                    items.add(f);
+                }
             }
         }
 
         items.sort((a, b) -> {
             if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
-            if (sortBySize && !a.isDirectory() && !b.isDirectory()) {
+            if (sortMode == SortMode.SIZE && !a.isDirectory() && !b.isDirectory()) {
                 return Long.compare(b.length(), a.length());
+            }
+            if (sortMode == SortMode.DATE) {
+                return Long.compare(b.lastModified(), a.lastModified());
             }
             return a.getName().compareToIgnoreCase(b.getName());
         });
@@ -251,46 +465,266 @@ public class FileManagerActivity extends Activity {
         if (items.isEmpty()) {
             LinearLayout card = UiTheme.card(this);
             UiTheme.add(this, card, UiTheme.text(this,
-                    searchQuery.isEmpty() ? "This folder is empty." : "No files match '" + searchQuery + "'.",
-                    13, UiTheme.TEXT_MUTED, false), 0);
-            UiTheme.add(this, fileListContainer, card, 8);
+                    searchQuery.isEmpty() ? "Empty folder." : "No matches for '" + searchQuery + "'.",
+                    12, UiTheme.TEXT_MUTED, false), 0);
+            UiTheme.add(this, container, card, 6);
             return;
         }
 
-        SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        SimpleDateFormat df = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
         for (File f : items) {
             LinearLayout card = UiTheme.card(this);
+            boolean isSel = selectedPaths.contains(f.getAbsolutePath());
+            if (isSel) {
+                card.setBackground(UiTheme.outlinedRounded(UiTheme.SELECTION, UiTheme.ORANGE, 12, this));
+            }
+
             LinearLayout header = UiTheme.horizontal(this);
-
             String tag = f.isDirectory() ? "DIR" : fileTag(f.getName());
-            int tagColor = f.isDirectory() ? UiTheme.ORANGE : UiTheme.TEXT_MUTED;
-            TextView badge = UiTheme.badge(this, tag, tagColor);
-            header.addView(badge);
+            int tagColor = isSel ? UiTheme.ORANGE : (f.isDirectory() ? UiTheme.ORANGE : UiTheme.TEXT_MUTED);
+            header.addView(UiTheme.badge(this, tag, tagColor));
 
-            TextView name = UiTheme.text(this, "  " + f.getName(), 14, UiTheme.TEXT_PRIMARY, true);
-            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            header.addView(name, nLp);
-            UiTheme.add(this, card, header, 4);
+            TextView name = UiTheme.text(this, "  " + f.getName(), 13, UiTheme.TEXT_PRIMARY, true);
+            header.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            UiTheme.add(this, card, header, 3);
 
             String meta = (f.isDirectory() ? "Folder" : MobileTools.formatSize(f.length()))
-                    + "  ·  " + df.format(new Date(f.lastModified()));
+                    + " · " + df.format(new Date(f.lastModified()));
             UiTheme.add(this, card, UiTheme.text(this, meta, 11, UiTheme.TEXT_MUTED, false), 0);
 
             card.setOnClickListener(v -> {
+                if (multiSelectMode) {
+                    toggleFileSelection(f);
+                    return;
+                }
                 if (f.isDirectory()) {
-                    currentDir = f;
-                    renderDirectory();
+                    if (dualSplit) {
+                        if (isPaneB) dirB = f;
+                        else dirA = f;
+                        activePaneB = isPaneB;
+                        updatePaneButtons();
+                    } else {
+                        setActiveDir(f);
+                    }
+                    renderAll();
                 } else {
                     showFileActions(f);
                 }
             });
-            UiTheme.add(this, fileListContainer, card, 6);
+
+            card.setOnLongClickListener(v -> {
+                if (!multiSelectMode) {
+                    multiSelectMode = true;
+                    selectModeBtn.setText("Cancel");
+                    batchBar.setVisibility(View.VISIBLE);
+                }
+                toggleFileSelection(f);
+                return true;
+            });
+
+            UiTheme.add(this, container, card, 5);
         }
+    }
+
+    private void toggleFileSelection(File f) {
+        String p = f.getAbsolutePath();
+        if (selectedPaths.contains(p)) selectedPaths.remove(p);
+        else selectedPaths.add(p);
+        renderAll();
+    }
+
+    private List<File> getSelectedFiles() {
+        List<File> out = new ArrayList<>();
+        for (String p : selectedPaths) {
+            File f = new File(p);
+            if (f.exists()) out.add(f);
+        }
+        return out;
+    }
+
+    private void stageClipboard(boolean cut) {
+        List<File> sel = getSelectedFiles();
+        if (sel.isEmpty()) {
+            Toast.makeText(this, "Select at least one item", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        clipboardFiles.clear();
+        clipboardFiles.addAll(sel);
+        clipboardCut = cut;
+        pasteInfoText.setText((cut ? "Cut: " : "Copied: ") + sel.size() + " item(s)");
+        pasteBar.setVisibility(View.VISIBLE);
+        clearMultiSelect();
+    }
+
+    private void pasteClipboardHere() {
+        if (clipboardFiles.isEmpty()) return;
+        File destDir = getActiveDir();
+        boolean cut = clipboardCut;
+        List<File> sources = new ArrayList<>(clipboardFiles);
+        Toast.makeText(this, (cut ? "Moving " : "Copying ") + sources.size() + " item(s)…", Toast.LENGTH_SHORT).show();
+        bgExecutor.execute(() -> {
+            int ok = 0;
+            for (File src : sources) {
+                try {
+                    if (cut) {
+                        File dest = new File(destDir, src.getName());
+                        if (!src.renameTo(dest)) {
+                            FileOpsPro.copyRecursive(src, destDir);
+                            FileOpsPro.deleteRecursive(src);
+                        }
+                    } else {
+                        FileOpsPro.copyRecursive(src, destDir);
+                    }
+                    ok++;
+                } catch (Exception ignored) {}
+            }
+            final int fOk = ok;
+            runOnUiThread(() -> {
+                if (cut) {
+                    clipboardFiles.clear();
+                    pasteBar.setVisibility(View.GONE);
+                }
+                Toast.makeText(this, (cut ? "Moved " : "Copied ") + fOk + " item(s)", Toast.LENGTH_SHORT).show();
+                renderAll();
+            });
+        });
+    }
+
+    private void copySelectedToOtherPane() {
+        List<File> sel = getSelectedFiles();
+        if (sel.isEmpty()) return;
+        File target = getOtherDir();
+        bgExecutor.execute(() -> {
+            int ok = 0;
+            for (File f : sel) {
+                try {
+                    FileOpsPro.copyRecursive(f, target);
+                    ok++;
+                } catch (Exception ignored) {}
+            }
+            final int fOk = ok;
+            runOnUiThread(() -> {
+                clearMultiSelect();
+                Toast.makeText(this, "Copied " + fOk + " item(s) to " + target.getName(), Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    private void zipSelected() {
+        List<File> sel = getSelectedFiles();
+        if (sel.isEmpty()) return;
+        String defName = sel.size() == 1 ? (sel.get(0).getName() + ".zip") : ("Archive_" + System.currentTimeMillis() + ".zip");
+        promptName("Create ZIP Archive", defName, zipName -> {
+            if (!zipName.toLowerCase(Locale.US).endsWith(".zip")) zipName += ".zip";
+            File dest = new File(getActiveDir(), zipName);
+            Toast.makeText(this, "Compressing…", Toast.LENGTH_SHORT).show();
+            bgExecutor.execute(() -> {
+                try {
+                    FileOpsPro.zipFiles(sel, dest);
+                    runOnUiThread(() -> {
+                        clearMultiSelect();
+                        Toast.makeText(this, "Created " + dest.getName(), Toast.LENGTH_SHORT).show();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this, "ZIP failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
+        });
+    }
+
+    private void encryptSelected() {
+        List<File> sel = getSelectedFiles();
+        if (sel.isEmpty()) return;
+        promptPassword("AES-256 Encrypt Selected", pass -> {
+            bgExecutor.execute(() -> {
+                int ok = 0;
+                for (File f : sel) {
+                    if (f.isFile()) {
+                        try {
+                            FileOpsPro.encryptAesGcm(f, new File(f.getParentFile(), f.getName() + ".fsenc"), pass);
+                            ok++;
+                        } catch (Exception ignored) {}
+                    }
+                }
+                final int fOk = ok;
+                runOnUiThread(() -> {
+                    clearMultiSelect();
+                    Toast.makeText(this, "Encrypted " + fOk + " file(s) (.fsenc)", Toast.LENGTH_SHORT).show();
+                });
+            });
+        });
+    }
+
+    private void deleteSelected() {
+        List<File> sel = getSelectedFiles();
+        if (sel.isEmpty()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + sel.size() + " item(s)?")
+                .setMessage("This cannot be undone.")
+                .setPositiveButton("Delete", (d, w) -> bgExecutor.execute(() -> {
+                    for (File f : sel) FileOpsPro.deleteRecursive(f);
+                    runOnUiThread(() -> {
+                        clearMultiSelect();
+                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+                    });
+                }))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void runStorageAnalyzer() {
+        File target = getActiveDir();
+        Toast.makeText(this, "Analyzing folder sizes…", Toast.LENGTH_SHORT).show();
+        bgExecutor.execute(() -> {
+            File[] children = target.listFiles();
+            if (children == null) return;
+            List<File> list = new ArrayList<>();
+            Collections.addAll(list, children);
+            List<long[]> sizes = new ArrayList<>();
+            long total = 0L;
+            for (File f : list) {
+                long sz = f.isDirectory() ? FileOpsPro.computeDirSize(f, 0) : f.length();
+                sizes.add(new long[]{list.indexOf(f), sz});
+                total += sz;
+            }
+            sizes.sort((a, b) -> Long.compare(b[1], a[1]));
+            final long fTotal = Math.max(1L, total);
+            runOnUiThread(() -> {
+                LinearLayout box = UiTheme.vertical(this);
+                int p = UiTheme.dp(this, 12);
+                box.setPadding(p, p, p, p);
+                UiTheme.add(this, box, UiTheme.text(this,
+                        "Total: " + MobileTools.formatSize(fTotal) + " in " + target.getName(),
+                        13, UiTheme.ORANGE, true), 8);
+                ScrollView sv = new ScrollView(this);
+                LinearLayout rows = UiTheme.vertical(this);
+                for (int i = 0; i < Math.min(25, sizes.size()); i++) {
+                    int idx = (int) sizes.get(i)[0];
+                    long sz = sizes.get(i)[1];
+                    File f = list.get(idx);
+                    int pct = (int) ((sz * 100L) / fTotal);
+                    UiTheme.add(this, rows, UiTheme.text(this,
+                            (f.isDirectory() ? "[DIR] " : "") + f.getName() + " — " + MobileTools.formatSize(sz) + " (" + pct + "%)",
+                            12, UiTheme.TEXT_PRIMARY, false), 3);
+                    ProgressBar pb = UiTheme.meter(this);
+                    pb.setProgress(pct);
+                    UiTheme.add(this, rows, pb, 6);
+                }
+                sv.addView(rows);
+                box.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiTheme.dp(this, 320)));
+                new AlertDialog.Builder(this)
+                        .setTitle("Storage Analyzer")
+                        .setView(box)
+                        .setPositiveButton("Close", null)
+                        .show();
+            });
+        });
     }
 
     private String fileTag(String name) {
         String lower = name.toLowerCase(Locale.US);
         if (lower.endsWith(".pdf")) return "PDF";
+        if (lower.endsWith(".fsenc")) return "AES";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) return "IMG";
         if (lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".mov")
                 || lower.endsWith(".webm") || lower.endsWith(".avi") || lower.endsWith(".3gp")
@@ -309,108 +743,155 @@ public class FileManagerActivity extends Activity {
         String tag = fileTag(file.getName());
         boolean isTorrent = "TOR".equals(tag);
         boolean isMedia = "VID".equals(tag) || "AUD".equals(tag);
-        String[] opts;
-        if (isTorrent) {
-            opts = new String[]{
-                    "Download Content Natively (FS Engine)",
-                    "Inspect / Open Torrent (Magnet)",
-                    "Compute SHA-256 / MD5",
-                    "Rename",
-                    "Delete"
-            };
-        } else if (isMedia) {
-            opts = new String[]{
-                    "Play in FS Media Player",
-                    "Duplicate file here",
-                    "Compute SHA-256 / MD5",
-                    "Rename",
-                    "Delete"
-            };
-        } else {
-            opts = new String[]{
-                    "Edit in Text Editor",
-                    "Convert text → PDF (save here)",
-                    "Duplicate file here",
-                    "Compute SHA-256 / MD5",
-                    "Rename",
-                    "Delete"
-            };
+        boolean isZip = file.getName().toLowerCase(Locale.US).endsWith(".zip");
+        boolean isEncrypted = "AES".equals(tag);
+
+        List<String> opts = new ArrayList<>();
+        if (isTorrent) opts.add("Download Content Natively (FS Engine)");
+        if (isTorrent) opts.add("Inspect / Open Torrent (Magnet)");
+        if (isMedia) opts.add("Play in FS Media Player");
+        if (isZip) {
+            opts.add("Browse ZIP Contents");
+            opts.add("Extract ZIP Here");
         }
+        if (isEncrypted) opts.add("Decrypt (AES-256)");
+        else opts.add("Encrypt (AES-256)");
+        if (!isTorrent && !isMedia && !isZip && !isEncrypted) {
+            opts.add("Edit in Text Editor");
+            opts.add("Convert text → PDF (save here)");
+        }
+        opts.add("Copy to Other Pane");
+        opts.add("Duplicate file here");
+        opts.add("Compute SHA-256 / MD5");
+        opts.add("Properties");
+        opts.add("Rename");
+        opts.add("Delete");
+
         new AlertDialog.Builder(this)
                 .setTitle(file.getName())
-                .setItems(opts, (d, which) -> {
-                    if (isTorrent) {
-                        if (which == 0) {
-                            Intent dlIntent = new Intent(this, DownloadManagerActivity.class);
-                            dlIntent.putExtra(DownloadManagerActivity.EXTRA_TORRENT_URI, Uri.fromFile(file).toString());
-                            startActivity(dlIntent);
-                        } else if (which == 1) inspectTorrent(file);
-                        else if (which == 2) computeHash(file);
-                        else if (which == 3) {
-                            promptName("Rename file", file.getName(), newName -> {
-                                File dest = new File(file.getParentFile(), newName);
-                                if (file.renameTo(dest)) renderDirectory();
-                                else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
-                            });
-                        } else if (which == 4) {
-                            confirmDeleteFile(file);
-                        }
-                        return;
-                    }
-                    if (isMedia) {
-                        if (which == 0) {
-                            Intent playIntent = new Intent(this, MediaPlayerActivity.class);
-                            playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_URI, Uri.fromFile(file).toString());
-                            playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_TITLE, file.getName());
-                            startActivity(playIntent);
-                        } else if (which == 1) {
-                            duplicateFile(file);
-                        } else if (which == 2) {
-                            computeHash(file);
-                        } else if (which == 3) {
-                            promptName("Rename file", file.getName(), newName -> {
-                                File dest = new File(file.getParentFile(), newName);
-                                if (file.renameTo(dest)) renderDirectory();
-                                else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
-                            });
-                        } else if (which == 4) {
-                            confirmDeleteFile(file);
-                        }
-                        return;
-                    }
-                    if (which == 0) {
+                .setItems(opts.toArray(new String[0]), (d, which) -> {
+                    String chosen = opts.get(which);
+                    if ("Download Content Natively (FS Engine)".equals(chosen)) {
+                        Intent dlIntent = new Intent(this, DownloadManagerActivity.class);
+                        dlIntent.putExtra(DownloadManagerActivity.EXTRA_TORRENT_URI, Uri.fromFile(file).toString());
+                        startActivity(dlIntent);
+                    } else if ("Inspect / Open Torrent (Magnet)".equals(chosen)) {
+                        inspectTorrent(file);
+                    } else if ("Play in FS Media Player".equals(chosen)) {
+                        Intent playIntent = new Intent(this, MediaPlayerActivity.class);
+                        playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_URI, Uri.fromFile(file).toString());
+                        playIntent.putExtra(MediaPlayerActivity.EXTRA_MEDIA_TITLE, file.getName());
+                        startActivity(playIntent);
+                    } else if ("Browse ZIP Contents".equals(chosen)) {
+                        browseZipDialog(file);
+                    } else if ("Extract ZIP Here".equals(chosen)) {
+                        extractZipHere(file);
+                    } else if ("Encrypt (AES-256)".equals(chosen)) {
+                        promptPassword("Encrypt " + file.getName(), pass -> bgExecutor.execute(() -> {
+                            try {
+                                File dest = new File(file.getParentFile(), file.getName() + ".fsenc");
+                                FileOpsPro.encryptAesGcm(file, dest, pass);
+                                runOnUiThread(() -> {
+                                    Toast.makeText(this, "Encrypted: " + dest.getName(), Toast.LENGTH_SHORT).show();
+                                    renderAll();
+                                });
+                            } catch (Exception e) {
+                                runOnUiThread(() -> Toast.makeText(this, "Encrypt failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                            }
+                        }));
+                    } else if ("Decrypt (AES-256)".equals(chosen)) {
+                        promptPassword("Decrypt " + file.getName(), pass -> bgExecutor.execute(() -> {
+                            try {
+                                String outName = file.getName().endsWith(".fsenc")
+                                        ? file.getName().substring(0, file.getName().length() - 6)
+                                        : ("dec_" + file.getName());
+                                File dest = new File(file.getParentFile(), outName);
+                                FileOpsPro.decryptAesGcm(file, dest, pass);
+                                runOnUiThread(() -> {
+                                    Toast.makeText(this, "Decrypted: " + dest.getName(), Toast.LENGTH_SHORT).show();
+                                    renderAll();
+                                });
+                            } catch (Exception e) {
+                                runOnUiThread(() -> Toast.makeText(this, "Decrypt failed: wrong password or corrupt file", Toast.LENGTH_LONG).show());
+                            }
+                        }));
+                    } else if ("Edit in Text Editor".equals(chosen)) {
                         openEditor(file);
-                    } else if (which == 1) {
+                    } else if ("Convert text → PDF (save here)".equals(chosen)) {
                         convertFileToPdfHere(file);
-                    } else if (which == 2) {
+                    } else if ("Copy to Other Pane".equals(chosen)) {
+                        bgExecutor.execute(() -> {
+                            try {
+                                FileOpsPro.copyRecursive(file, getOtherDir());
+                                runOnUiThread(() -> Toast.makeText(this, "Copied to " + getOtherDir().getName(), Toast.LENGTH_SHORT).show());
+                            } catch (Exception e) {
+                                runOnUiThread(() -> Toast.makeText(this, "Copy failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                            }
+                        });
+                    } else if ("Duplicate file here".equals(chosen)) {
                         duplicateFile(file);
-                    } else if (which == 3) {
+                    } else if ("Compute SHA-256 / MD5".equals(chosen)) {
                         computeHash(file);
-                    } else if (which == 4) {
+                    } else if ("Properties".equals(chosen)) {
+                        showProperties(file);
+                    } else if ("Rename".equals(chosen)) {
                         promptName("Rename file", file.getName(), newName -> {
                             File dest = new File(file.getParentFile(), newName);
-                            if (file.renameTo(dest)) renderDirectory();
+                            if (file.renameTo(dest)) renderAll();
                             else Toast.makeText(this, "Rename failed", Toast.LENGTH_SHORT).show();
                         });
-                    } else if (which == 5) {
+                    } else if ("Delete".equals(chosen)) {
                         confirmDeleteFile(file);
                     }
                 })
                 .show();
     }
 
-    private void confirmDeleteFile(File file) {
+    private void browseZipDialog(File zipFile) {
+        bgExecutor.execute(() -> {
+            try {
+                List<String> entries = FileOpsPro.listZipEntries(zipFile);
+                String body = entries.isEmpty() ? "(Empty archive)" : String.join("\n", entries);
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("ZIP: " + zipFile.getName())
+                        .setMessage(body)
+                        .setPositiveButton("Extract Here", (d, w) -> extractZipHere(zipFile))
+                        .setNegativeButton("Close", null)
+                        .show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Cannot read ZIP: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void extractZipHere(File zipFile) {
+        String folder = zipFile.getName().replaceAll("(?i)\\.zip$", "");
+        File destDir = new File(getActiveDir(), folder);
+        Toast.makeText(this, "Extracting…", Toast.LENGTH_SHORT).show();
+        bgExecutor.execute(() -> {
+            try {
+                int count = FileOpsPro.unzip(zipFile, destDir);
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "Extracted " + count + " file(s) to " + destDir.getName(), Toast.LENGTH_LONG).show();
+                    renderAll();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Extract failed: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void showProperties(File file) {
+        String perms = (file.canRead() ? "r" : "-") + (file.canWrite() ? "w" : "-") + (file.canExecute() ? "x" : "-");
+        String msg = "Name: " + file.getName()
+                + "\nPath: " + file.getAbsolutePath()
+                + "\nSize: " + MobileTools.formatSize(file.length()) + " (" + file.length() + " B)"
+                + "\nPermissions: " + perms
+                + "\nModified: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(file.lastModified()));
         new AlertDialog.Builder(this)
-                .setTitle("Delete " + file.getName() + "?")
-                .setPositiveButton("Delete", (dd, ww) -> {
-                    if (file.delete()) {
-                        renderDirectory();
-                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(this, "Delete failed", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("Cancel", null)
+                .setTitle("Properties")
+                .setMessage(msg)
+                .setPositiveButton("Close", null)
                 .show();
     }
 
@@ -424,12 +905,10 @@ public class FileManagerActivity extends Activity {
             new AlertDialog.Builder(this)
                     .setTitle("Torrent Details")
                     .setMessage(msg)
-                    .setPositiveButton("Open in Torrent App", (d, w) -> {
-                        if (!TorrentHelper.openMagnetInClient(this, info.magnetUri)) {
-                            Toast.makeText(this, "No torrent client app installed. Magnet copied!", Toast.LENGTH_LONG).show();
-                            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Magnet", info.magnetUri));
-                        }
+                    .setPositiveButton("Download in FS Engine", (d, w) -> {
+                        Intent dlIntent = new Intent(this, DownloadManagerActivity.class);
+                        dlIntent.putExtra(DownloadManagerActivity.EXTRA_TORRENT_URI, Uri.fromFile(file).toString());
+                        startActivity(dlIntent);
                     })
                     .setNeutralButton("Copy Magnet", (d, w) -> {
                         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -441,20 +920,33 @@ public class FileManagerActivity extends Activity {
                     .setNegativeButton("Close", null)
                     .show();
         } catch (Exception e) {
-            Toast.makeText(this, "Could not parse .torrent: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Could not parse .torrent: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
+    private void confirmDeleteFile(File file) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + file.getName() + "?")
+                .setMessage("This cannot be undone.")
+                .setPositiveButton("Delete", (d, w) -> {
+                    FileOpsPro.deleteRecursive(file);
+                    renderAll();
+                    Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void createNewFolder() {
-        promptName("New folder name", "", name -> {
-            File target = new File(currentDir, name);
-            if (target.mkdirs()) renderDirectory();
+        promptName("New folder name", "NewFolder", name -> {
+            File target = new File(getActiveDir(), name);
+            if (target.mkdirs()) renderAll();
             else Toast.makeText(this, "Could not create folder", Toast.LENGTH_SHORT).show();
         });
     }
 
     private void createNewFile() {
-        promptName("New text file name", "note.txt", name -> openEditor(new File(currentDir, name)));
+        promptName("New text file name", "note.txt", name -> openEditor(new File(getActiveDir(), name)));
     }
 
     private void openEditor(File file) {
@@ -481,17 +973,17 @@ public class FileManagerActivity extends Activity {
                     try (FileOutputStream fos = new FileOutputStream(file, false)) {
                         fos.write(editor.getText().toString().getBytes(StandardCharsets.UTF_8));
                         Toast.makeText(this, "Saved " + file.getName(), Toast.LENGTH_SHORT).show();
-                        renderDirectory();
+                        renderAll();
                     } catch (Exception e) {
                         Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNeutralButton("Export PDF here", (d, w) -> {
-                    File pdfOut = new File(currentDir, file.getName() + ".pdf");
+                    File pdfOut = new File(getActiveDir(), file.getName() + ".pdf");
                     try {
                         int pages = PdfConverter.textToPdf(this, editor.getText().toString(), Uri.fromFile(pdfOut));
                         Toast.makeText(this, "Saved " + pdfOut.getName() + " (" + pages + "p)", Toast.LENGTH_LONG).show();
-                        renderDirectory();
+                        renderAll();
                     } catch (Exception e) {
                         Toast.makeText(this, "PDF failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                     }
@@ -501,19 +993,19 @@ public class FileManagerActivity extends Activity {
     }
 
     private void convertFileToPdfHere(File file) {
-        File pdfOut = new File(currentDir, file.getName() + ".pdf");
+        File pdfOut = new File(getActiveDir(), file.getName() + ".pdf");
         String text = readTextSafe(file);
         try {
             int pages = PdfConverter.textToPdf(this, text, Uri.fromFile(pdfOut));
             Toast.makeText(this, "Created " + pdfOut.getName() + " (" + pages + " page(s))", Toast.LENGTH_LONG).show();
-            renderDirectory();
+            renderAll();
         } catch (Exception e) {
             Toast.makeText(this, "PDF failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }
     }
 
     private void duplicateFile(File src) {
-        File dest = new File(currentDir, "copy_" + src.getName());
+        File dest = new File(getActiveDir(), "copy_" + src.getName());
         try (FileInputStream in = new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(dest)) {
             byte[] buf = new byte[16384];
@@ -521,7 +1013,7 @@ public class FileManagerActivity extends Activity {
             while ((r = in.read(buf)) != -1) {
                 out.write(buf, 0, r);
             }
-            renderDirectory();
+            renderAll();
             Toast.makeText(this, "Created " + dest.getName(), Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(this, "Copy failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
@@ -587,6 +1079,22 @@ public class FileManagerActivity extends Activity {
                 .setPositiveButton("OK", (d, w) -> {
                     String val = input.getText().toString().trim();
                     if (!val.isEmpty()) onConfirm.accept(val);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void promptPassword(String title, java.util.function.Consumer<char[]> onConfirm) {
+        EditText input = new EditText(this);
+        input.setHint("Enter passphrase");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(input)
+                .setPositiveButton("Confirm", (d, w) -> {
+                    String val = input.getText().toString();
+                    if (!val.isEmpty()) onConfirm.accept(val.toCharArray());
+                    else Toast.makeText(this, "Passphrase required", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();

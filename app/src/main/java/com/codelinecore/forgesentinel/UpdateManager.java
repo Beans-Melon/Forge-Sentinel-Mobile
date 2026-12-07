@@ -189,24 +189,30 @@ final class UpdateManager {
 
         JSONArray assets = json.optJSONArray("assets");
         if (assets == null) return null;
-        String expectedName = "Forge-Sentinel-Mobile-v" + remoteVersion + "-release.apk";
-        String expectedUrl = (BuildConfig.UPDATE_SMOKE ? SMOKE_ORIGIN : "https://github.com") + "/" + repo + "/releases/download/" + tagName + "/" + expectedName;
-        for (int i = 0; i < assets.length(); i++) {
-            JSONObject asset = assets.getJSONObject(i);
-            if (!expectedName.equals(asset.optString("name"))
-                    || !expectedUrl.equals(asset.optString("browser_download_url"))) continue;
-            long size = asset.optLong("size", 0L);
-            String digest = asset.optString("digest", "").toLowerCase(Locale.ROOT);
-            if (size <= 0 || size > MAX_APK_BYTES || !digest.matches("sha256:[0-9a-f]{64}")) continue;
-            String url = expectedUrl;
-            if (!BuildConfig.UPDATE_SMOKE && !getToken(ctx).isEmpty()) {
-                long assetId = asset.optLong("id", 0);
-                if (assetId <= 0) continue;
-                url = "https://api.github.com/repos/" + repo + "/releases/assets/" + assetId;
+        String baseOrigin = (BuildConfig.UPDATE_SMOKE ? SMOKE_ORIGIN : "https://github.com") + "/" + repo + "/releases/download/" + tagName + "/";
+        String[] candidateNames = new String[]{
+                "Forge-Sentinel-Mobile-v" + remoteVersion + ".apk",
+                "Forge-Sentinel-Mobile-v" + remoteVersion + "-release.apk"
+        };
+        for (String expectedName : candidateNames) {
+            String expectedUrl = baseOrigin + expectedName;
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.getJSONObject(i);
+                if (!expectedName.equals(asset.optString("name"))
+                        || !expectedUrl.equals(asset.optString("browser_download_url"))) continue;
+                long size = asset.optLong("size", 0L);
+                String digest = asset.optString("digest", "").toLowerCase(Locale.ROOT);
+                if (size <= 0 || size > MAX_APK_BYTES || !digest.matches("sha256:[0-9a-f]{64}")) continue;
+                String url = expectedUrl;
+                if (!BuildConfig.UPDATE_SMOKE && !getToken(ctx).isEmpty()) {
+                    long assetId = asset.optLong("id", 0);
+                    if (assetId <= 0) continue;
+                    url = "https://api.github.com/repos/" + repo + "/releases/assets/" + assetId;
+                }
+                boolean newer = compareVersions(remoteVersion, normalizeVersion(currentVersion)) > 0;
+                return new ReleaseInfo(tagName, remoteVersion, title, notes, htmlUrl, expectedName,
+                        url, size, digest.substring(7), newer);
             }
-            boolean newer = compareVersions(remoteVersion, normalizeVersion(currentVersion)) > 0;
-            return new ReleaseInfo(tagName, remoteVersion, title, notes, htmlUrl, expectedName,
-                    url, size, digest.substring(7), newer);
         }
         return null;
     }

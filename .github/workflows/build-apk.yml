@@ -42,7 +42,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           mkdir -p owner-signing
-          cp "app/build/outputs/apk/release/Forge-Sentinel-Mobile-v$VERSION-release.apk" "owner-signing/Forge-Sentinel-Mobile-v$VERSION-UNSIGNED.apk"
+          cp "app/build/outputs/apk/release/Forge-Sentinel-Mobile-v$VERSION-release.apk" "owner-signing/Forge-Sentinel-Mobile-v$VERSION.apk"
           cd owner-signing
           sha256sum -- *.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
