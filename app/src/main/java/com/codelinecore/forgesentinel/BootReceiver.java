@@ -17,6 +17,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (SentinelService.isStartOnBootEnabled(context) && SentinelService.wasBackgroundEnabled(context)) {
             context.startForegroundService(new Intent(context, SentinelService.class));
         }
+        com.codelinecore.forgesentinel.notebook.EmailDispatchScheduler.rescheduleAllFromBoot(context);
         if (IntruderConfig.isSimWatchEnabled(context) && IntruderConfig.isGuardEnabled(context)) {
             String saved = IntruderConfig.getSavedSimSignature(context);
             String current = IntruderConfig.currentSimSignature(context);
