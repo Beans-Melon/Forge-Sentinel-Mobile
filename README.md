@@ -55,3 +55,4 @@ Forge Sentinel Mobile is an all-in-one Android system diagnostics, battery prote
 
 - **GitHub Actions CI:** `.github/workflows/build-apk.yml` builds on every push to `main` using JDK 17, Android SDK 35, and Gradle 8.9.
 - **Canonical Release Asset:** `Forge-Sentinel-Mobile-v<version>.apk` published under GitHub Releases.
+- **Google Play / Internal Testing (`.aab`):** Trigger **Actions → Build Forge Sentinel Mobile → Run workflow** to produce an Android App Bundle (`:app:bundleRelease`) ready for upload to Google Play Console (Internal Testing / Production) so Play Protect trusts your signed releases natively.

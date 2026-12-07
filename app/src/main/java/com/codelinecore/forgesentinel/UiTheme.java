@@ -122,9 +122,10 @@ final class UiTheme {
 
     static LinearLayout row2(Context ctx, View left, View right) {
         LinearLayout row = horizontal(ctx);
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        row.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         row.addView(left, lp1);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         lp2.leftMargin = dp(ctx, 6);
         row.addView(right, lp2);
         return row;

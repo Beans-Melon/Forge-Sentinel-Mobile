@@ -35,7 +35,7 @@ jobs:
           path: app/build/outputs/apk/debug/Forge-Sentinel-Mobile-v*-debug.apk
       - name: Build the owner-signing candidate
         if: github.event_name == 'workflow_dispatch'
-        run: gradle :app:assembleRelease --no-daemon
+        run: gradle :app:assembleRelease :app:bundleRelease --no-daemon
       - name: Package the unsigned APK and checksum
         if: github.event_name == 'workflow_dispatch'
         env:

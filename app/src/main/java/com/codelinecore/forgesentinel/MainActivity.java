@@ -37,7 +37,10 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.SeekBar;
 import android.widget.Toast;
+
+import rikka.shizuku.Shizuku;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -93,6 +96,10 @@ public class MainActivity extends Activity {
     private boolean updateBusy;
     private UpdateManager.ReleaseInfo availableRelease;
     private Uri pendingInstallApkUri;
+    private TextView csHudText;
+    private TextView csModeBadge;
+    private TextView csStatusText;
+    private Button csAuthBtn;
     private final List<Uri> pendingPdfImages = new ArrayList<>();
     private String pendingPdfText = "";
     private boolean active;
@@ -405,6 +412,7 @@ public class MainActivity extends Activity {
                 UiTheme.miniPill(this, "Metals Calc", () -> startActivity(new Intent(this, MetalsValuationActivity.class))),
                 UiTheme.miniPill(this, "Installments", () -> startActivity(new Intent(this, InstallmentCalculatorActivity.class))),
                 UiTheme.miniPill(this, "FS Uninstaller", () -> startActivity(new Intent(this, UninstallerActivity.class))),
+                UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE)),
                 UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY))), 0);
         UiTheme.add(this, pane, suiteCard, 8);
 
@@ -433,7 +441,8 @@ public class MainActivity extends Activity {
         updateActionBtn = UiTheme.primaryButton(this, "Check for Updates", this::onUpdateButtonClick);
         UiTheme.add(this, updateBody, UiTheme.row2(this,
                 updateActionBtn,
-                UiTheme.compactButton(this, "Source Settings", this::showUpdateRepoDialog)), 0);
+                UiTheme.compactButton(this, "Source Settings", this::showUpdateRepoDialog)), 6);
+        UiTheme.add(this, updateBody, UiTheme.compactButton(this, "Play Protect Settings", this::openPlayProtectSettings), 0);
         updateCard.addView(updateBody);
         updateHeader.setOnClickListener(v -> {
             boolean show = updateBody.getVisibility() != View.VISIBLE;
@@ -503,11 +512,15 @@ public class MainActivity extends Activity {
 
         UiTheme.add(this, card, header, 4);
         TextView value = UiTheme.text(this, "—", 14, UiTheme.ORANGE, true);
+        value.setMinLines(2);
         value.setMaxLines(2);
-        UiTheme.add(this, card, value, bar != null ? 6 : 0);
-        if (bar != null) {
-            UiTheme.add(this, card, bar, 0);
+        UiTheme.add(this, card, value, 6);
+        ProgressBar resolvedBar = bar;
+        if (resolvedBar == null) {
+            resolvedBar = UiTheme.meter(this);
+            resolvedBar.setVisibility(View.INVISIBLE);
         }
+        UiTheme.add(this, card, resolvedBar, 0);
         card.setTag(value);
         return card;
     }
@@ -826,12 +839,197 @@ public class MainActivity extends Activity {
         securityChecksContainer = UiTheme.vertical(this);
         UiTheme.add(this, auditBody, securityChecksContainer, 8);
 
-        UiTheme.add(this, auditBody, UiTheme.compactButton(this, "Open Android security settings",
-                () -> openSetting(Settings.ACTION_SECURITY_SETTINGS)), 0);
+        UiTheme.add(this, auditBody, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Security Settings", () -> openSetting(Settings.ACTION_SECURITY_SETTINGS)),
+                UiTheme.compactButton(this, "Play Protect Settings", this::openPlayProtectSettings)), 0);
+    }
+
+    private void openPlayProtectSettings() {
+        try {
+            Intent i = new Intent();
+            i.setClassName("com.google.android.gms", "com.google.android.gms.security.settings.VerifyAppsSettingsActivity");
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {
+        }
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage("com.android.vending");
+            if (launch != null) {
+                startActivity(launch);
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        openSetting(Settings.ACTION_SECURITY_SETTINGS);
     }
 
     private void buildHardwarePane(LinearLayout pane) {
-        UiTheme.add(this, pane, UiTheme.text(this, "Hardware & OS", 22, UiTheme.TEXT_PRIMARY, true), 10);
+        UiTheme.add(this, pane, UiTheme.text(this, "Charge Sentinel & Hardware", 20, UiTheme.TEXT_PRIMARY, true), 8);
+
+        // Charge Sentinel (Bypass & Battery Protection) Card
+        LinearLayout csCard = UiTheme.card(this);
+        LinearLayout csHdr = UiTheme.horizontal(this);
+        csHdr.addView(UiTheme.text(this, "CHARGE SENTINEL (BATTERY GUARD)", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        csModeBadge = UiTheme.badge(this, ChargeSentinelConfig.getModeLabel(this), UiTheme.AMBER);
+        csHdr.addView(csModeBadge);
+        UiTheme.add(this, csCard, csHdr, 6);
+
+        csHudText = UiTheme.text(this, "Reading battery telemetry…", 13, UiTheme.TEXT_PRIMARY, true);
+        csHudText.setLineSpacing(UiTheme.dp(this, 2), 1f);
+        UiTheme.add(this, csCard, csHudText, 4);
+
+        csStatusText = UiTheme.text(this, "Status: " + ChargeSentinelConfig.getLastStatus(this), 11, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, csCard, csStatusText, 6);
+
+        csAuthBtn = UiTheme.compactButton(this, "Authorize Shizuku", () -> {
+            if (!ChargeSentinelConfig.isShizukuAlive()) {
+                Toast.makeText(this, "Start the Shizuku service first, then tap Authorize.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (ChargeSentinelConfig.isShizukuGranted()) {
+                Toast.makeText(this, "Shizuku already authorized!", Toast.LENGTH_SHORT).show();
+                refreshChargeSentinelHud();
+                return;
+            }
+            try {
+                Shizuku.addRequestPermissionResultListener((requestCode, grantResult) ->
+                        handler.post(this::refreshChargeSentinelHud));
+                Shizuku.requestPermission(7101);
+            } catch (Throwable t) {
+                Toast.makeText(this, "Shizuku request failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
+        UiTheme.add(this, csCard, csAuthBtn, 6);
+
+        CheckBox csEnableCb = new CheckBox(this);
+        csEnableCb.setText("Enable Charge Sentinel (Event-Driven Guard)");
+        csEnableCb.setTextColor(UiTheme.ORANGE);
+        csEnableCb.setTextSize(13);
+        csEnableCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        csEnableCb.setChecked(ChargeSentinelConfig.isEnabled(this));
+        csEnableCb.setOnCheckedChangeListener((v, checked) -> {
+            ChargeSentinelConfig.setEnabled(this, checked);
+            Intent svc = new Intent(this, ChargeSentinelService.class);
+            if (checked) {
+                startForegroundService(svc);
+            } else {
+                stopService(svc);
+            }
+            refreshChargeSentinelHud();
+        });
+        UiTheme.add(this, csCard, csEnableCb, 6);
+
+        TextView cutoffLabel = UiTheme.text(this,
+                "Cutoff Limit: " + ChargeSentinelConfig.getCutoffPercent(this) + "%", 12, UiTheme.TEXT_PRIMARY, true);
+        UiTheme.add(this, csCard, cutoffLabel, 2);
+        SeekBar cutoffBar = new SeekBar(this);
+        cutoffBar.setMax(35); // 60..95
+        cutoffBar.setProgress(ChargeSentinelConfig.getCutoffPercent(this) - 60);
+        UiTheme.add(this, csCard, cutoffBar, 6);
+
+        TextView resumeLabel = UiTheme.text(this,
+                "Hysteresis Resume: " + ChargeSentinelConfig.getResumePercent(this) + "%", 12, UiTheme.TEXT_PRIMARY, true);
+        UiTheme.add(this, csCard, resumeLabel, 2);
+        SeekBar resumeBar = new SeekBar(this);
+        resumeBar.setMax(40); // 50..90
+        resumeBar.setProgress(ChargeSentinelConfig.getResumePercent(this) - 50);
+        UiTheme.add(this, csCard, resumeBar, 6);
+
+        cutoffBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                int c = 60 + p;
+                ChargeSentinelConfig.setCutoffPercent(MainActivity.this, c);
+                cutoffLabel.setText("Cutoff Limit: " + c + "%");
+                int r = ChargeSentinelConfig.getResumePercent(MainActivity.this);
+                resumeBar.setProgress(r - 50);
+                resumeLabel.setText("Hysteresis Resume: " + r + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        resumeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                int r = 50 + p;
+                ChargeSentinelConfig.setResumePercent(MainActivity.this, r);
+                int clamped = ChargeSentinelConfig.getResumePercent(MainActivity.this);
+                if (fromUser && clamped != r) {
+                    sb.setProgress(clamped - 50);
+                }
+                resumeLabel.setText("Hysteresis Resume: " + clamped + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+
+        CheckBox thermalCb = new CheckBox(this);
+        thermalCb.setText("Thermal Guard: Force cutoff at ≥ 40.0°C");
+        thermalCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        thermalCb.setTextSize(12);
+        thermalCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        thermalCb.setChecked(ChargeSentinelConfig.isThermalGuardEnabled(this));
+        thermalCb.setOnCheckedChangeListener((v, checked) -> ChargeSentinelConfig.setThermalGuardEnabled(this, checked));
+        UiTheme.add(this, csCard, thermalCb, 8);
+
+        LinearLayout webhookBody = UiTheme.collapsibleCard(
+                this, csCard, "SMART PLUG WEBHOOK (UNIVERSAL)", "HTTP", UiTheme.TEXT_MUTED, false, 8);
+        EditText cutUrlEt = new EditText(this);
+        cutUrlEt.setHint("Cutoff Webhook URL (e.g. http://192.168.1.50/off)");
+        cutUrlEt.setText(ChargeSentinelConfig.getCutoffWebhook(this));
+        cutUrlEt.setTextColor(UiTheme.TEXT_PRIMARY);
+        cutUrlEt.setHintTextColor(UiTheme.TEXT_MUTED);
+        cutUrlEt.setTextSize(12);
+        cutUrlEt.setSingleLine(true);
+        cutUrlEt.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 8, this));
+        cutUrlEt.setPadding(UiTheme.dp(this, 8), UiTheme.dp(this, 6), UiTheme.dp(this, 8), UiTheme.dp(this, 6));
+        UiTheme.add(this, webhookBody, cutUrlEt, 6);
+
+        EditText resUrlEt = new EditText(this);
+        resUrlEt.setHint("Resume Webhook URL (e.g. http://192.168.1.50/on)");
+        resUrlEt.setText(ChargeSentinelConfig.getResumeWebhook(this));
+        resUrlEt.setTextColor(UiTheme.TEXT_PRIMARY);
+        resUrlEt.setHintTextColor(UiTheme.TEXT_MUTED);
+        resUrlEt.setTextSize(12);
+        resUrlEt.setSingleLine(true);
+        resUrlEt.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 8, this));
+        resUrlEt.setPadding(UiTheme.dp(this, 8), UiTheme.dp(this, 6), UiTheme.dp(this, 8), UiTheme.dp(this, 6));
+        UiTheme.add(this, webhookBody, resUrlEt, 6);
+
+        UiTheme.add(this, webhookBody, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Save Webhooks", () -> {
+                    ChargeSentinelConfig.setCutoffWebhook(this, cutUrlEt.getText().toString());
+                    ChargeSentinelConfig.setResumeWebhook(this, resUrlEt.getText().toString());
+                    refreshChargeSentinelHud();
+                    Toast.makeText(this, "Webhooks saved", Toast.LENGTH_SHORT).show();
+                }),
+                UiTheme.compactButton(this, "Test Trigger", () -> {
+                    String u = cutUrlEt.getText().toString().trim();
+                    if (u.isEmpty()) {
+                        Toast.makeText(this, "Enter a Cutoff Webhook URL first", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    backupExecutor.execute(() -> {
+                        try {
+                            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                            conn.setConnectTimeout(5000);
+                            conn.setReadTimeout(5000);
+                            int code = conn.getResponseCode();
+                            conn.disconnect();
+                            handler.post(() -> Toast.makeText(this, "Webhook HTTP " + code, Toast.LENGTH_SHORT).show());
+                        } catch (Exception ex) {
+                            handler.post(() -> Toast.makeText(this, "Webhook error: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    });
+                })), 0);
+
+        UiTheme.add(this, csCard, UiTheme.compactButton(this, "Open OS 80% Charge Limit Settings", () -> {
+            try {
+                openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS);
+            } catch (Exception e) {
+                openSetting("android.intent.action.POWER_USAGE_SUMMARY");
+            }
+        }), 0);
+        UiTheme.add(this, pane, csCard, 10);
 
         hwDeviceBody = addInfoCard(pane, "DEVICE & OPERATING SYSTEM");
         hwComputeBody = addInfoCard(pane, "PROCESSOR, DISPLAY & SENSORS");
@@ -839,6 +1037,29 @@ public class MainActivity extends Activity {
 
         UiTheme.add(this, pane, UiTheme.primaryButton(this, "Open device info settings",
                 () -> openSetting(Settings.ACTION_DEVICE_INFO_SETTINGS)), 6);
+    }
+
+    private void refreshChargeSentinelHud() {
+        if (csHudText == null || csModeBadge == null) return;
+        ChargeSentinelConfig.Telemetry t = ChargeSentinelConfig.readTelemetry(this);
+        String flow = t.bypassLikely
+                ? "BYPASS ACTIVE (~" + t.currentMa + " mA)"
+                : (t.currentMa + " mA");
+        csHudText.setText(String.format(Locale.US,
+                "%d%%  •  %s  •  %d mV  •  %.1f°C\nCharger: %s",
+                t.level, flow, t.voltageMv, t.tempC, t.chargerType));
+        String mode = ChargeSentinelConfig.getModeLabel(this);
+        int badgeColor = "SHIZUKU BYPASS READY".equals(mode) ? UiTheme.GREEN
+                : ("SMART PLUG WEBHOOK".equals(mode) ? UiTheme.ORANGE : UiTheme.AMBER);
+        UiTheme.updateBadge(this, csModeBadge, "[" + mode + "]", badgeColor);
+        if (csStatusText != null) {
+            csStatusText.setText("Status: " + ChargeSentinelConfig.getLastStatus(this));
+        }
+        if (csAuthBtn != null) {
+            boolean showAuth = ChargeSentinelConfig.isShizukuAlive() && !ChargeSentinelConfig.isShizukuGranted();
+            csAuthBtn.setVisibility(showAuth || ChargeSentinelConfig.isShizukuInstalled(this) ? View.VISIBLE : View.GONE);
+            csAuthBtn.setText(ChargeSentinelConfig.isShizukuGranted() ? "Shizuku Authorized ✓" : "Authorize Shizuku");
+        }
     }
 
     private TextView addInfoCard(LinearLayout parent, String title) {
@@ -854,6 +1075,7 @@ public class MainActivity extends Activity {
     private void refresh() {
         DiagnosticSnapshot s = DiagnosticsReader.collect(this);
         latestSnapshot = s;
+        refreshChargeSentinelHud();
 
         // Overview
         memValue.setText(DiagnosticsReader.formatGiB(s.memUsedBytes) + " / " + DiagnosticsReader.formatGiB(s.memTotalBytes)

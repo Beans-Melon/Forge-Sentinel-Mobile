@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.codelinecore.forgesentinel'
  compileSdk 35
- defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 57; versionName '0.57' }
+ defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 59; versionName '0.59' }
  signingConfigs {
   debug {
    storeFile file('debug-ota.keystore')
@@ -13,7 +13,7 @@ android {
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  sourceSets.test.java.srcDir(rootProject.file("tests"))
- buildFeatures { buildConfig true }
+ buildFeatures { buildConfig true; aidl true }
  defaultConfig { buildConfigField 'boolean', 'UPDATE_SMOKE', 'false' }
  buildTypes {
   smoke {
@@ -49,4 +49,6 @@ dependencies {
  implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
  implementation 'org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39'
  implementation 'org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-39'
+ implementation 'dev.rikka.shizuku:api:13.1.5'
+ implementation 'dev.rikka.shizuku:provider:13.1.5'
 }

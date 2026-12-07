@@ -441,14 +441,24 @@ public class UninstallerActivity extends Activity {
             return;
         }
         batchQueue.clear();
+        StringBuilder names = new StringBuilder();
         for (AppItem a : allApps) {
             if (selectedPackages.contains(a.packageName) && a.canUninstall) {
                 batchQueue.add(a);
+                if (names.length() > 0) names.append("\n");
+                names.append("• ").append(a.label);
             }
         }
+        if (batchQueue.isEmpty()) return;
         batchIndex = 0;
         batchCompleted = 0;
-        dispatchNextBatchItem();
+
+        new AlertDialog.Builder(this)
+                .setTitle("Batch Uninstall (" + batchQueue.size() + " apps)")
+                .setMessage(names + "\n\nAndroid OS requires confirming each package's system prompt.")
+                .setPositiveButton("Start Batch Uninstall", (d, w) -> dispatchNextBatchItem())
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void dispatchNextBatchItem() {
