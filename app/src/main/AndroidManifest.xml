@@ -113,6 +113,11 @@
             android:name=".budget.BudgetingActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".crewroster.FsCalendarActivity"
+            android:exported="false"
+            android:label="FS CALENDAR" />
+
         <service
             android:name=".SentinelService"
             android:exported="false"
@@ -237,6 +242,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/fs_budget_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".crewroster.FsCalendarGlanceWidgetReceiver"
+            android:exported="true"
+            android:label="FS CALENDAR">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fs_calendar_widget_info" />
         </receiver>
 
         <provider

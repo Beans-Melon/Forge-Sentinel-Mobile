@@ -154,7 +154,7 @@ public class AlarmBeepService extends Service {
                 this, 2, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.fs_icon)
+                .setSmallIcon(R.drawable.ic_stat_fs)
                 .setContentTitle("Forge Sentinel Loud Alarm")
                 .setContentText("Remote anti-theft siren active. Tap Stop to silence.")
                 .setOngoing(true)

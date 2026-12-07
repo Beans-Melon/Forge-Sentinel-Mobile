@@ -431,7 +431,7 @@ public class IntruderCaptureService extends Service {
 
     private Notification buildNotification(String text) {
         return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.fs_icon)
+                .setSmallIcon(R.drawable.ic_stat_fs)
                 .setContentTitle("Forge Sentinel Security Guard")
                 .setContentText(text)
                 .setOngoing(true)

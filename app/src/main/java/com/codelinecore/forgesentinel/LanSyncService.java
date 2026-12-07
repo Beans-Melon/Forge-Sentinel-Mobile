@@ -81,7 +81,7 @@ public class LanSyncService extends Service {
         running = true;
 
         Notification n = new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.fs_icon)
+                .setSmallIcon(R.drawable.ic_stat_fs)
                 .setContentTitle("Forge Sentinel Wi-Fi Companion")
                 .setContentText("Listening on " + getLocalIpAddress() + ":" + PORT + " · PIN: " + activePin)
                 .setOngoing(true)

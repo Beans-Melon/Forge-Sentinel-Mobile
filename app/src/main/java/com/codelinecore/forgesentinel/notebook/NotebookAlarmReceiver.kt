@@ -122,7 +122,7 @@ class NotebookAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val n = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.fs_icon)
+            .setSmallIcon(R.drawable.ic_stat_fs)
             .setContentTitle("Auto-Email Sending in 5 min")
             .setContentText("To: ${entry.emailTo ?: ""} · ${entry.emailSubject ?: entry.title}")
             .setContentIntent(openPi)
@@ -141,7 +141,7 @@ class NotebookAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val n = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.fs_icon)
+            .setSmallIcon(R.drawable.ic_stat_fs)
             .setContentTitle(entry.title.ifBlank { "FS Notebook Reminder" })
             .setContentText(entry.body.ifBlank { "Scheduled reminder triggered." })
             .setContentIntent(openPi)

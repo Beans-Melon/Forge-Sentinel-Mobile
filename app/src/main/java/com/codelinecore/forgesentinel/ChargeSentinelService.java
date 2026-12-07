@@ -246,7 +246,7 @@ public class ChargeSentinelService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.fs_icon)
+                .setSmallIcon(R.drawable.ic_stat_fs)
                 .setContentTitle("FS Charge Sentinel")
                 .setContentText(text)
                 .setContentIntent(pi)
@@ -267,7 +267,7 @@ public class ChargeSentinelService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 1,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, ALERT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.fs_icon)
+                .setSmallIcon(R.drawable.ic_stat_fs)
                 .setContentTitle("Battery Protection (" + level + "%)")
                 .setContentText(text)
                 .setContentIntent(pi)

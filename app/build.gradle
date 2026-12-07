@@ -7,7 +7,7 @@ plugins {
 android {
  namespace 'com.codelinecore.forgesentinel'
  compileSdk 35
- defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 62; versionName '0.62' }
+ defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 64; versionName '0.64' }
  signingConfigs {
   debug {
    storeFile file('debug-ota.keystore')
@@ -82,4 +82,5 @@ dependencies {
  implementation 'androidx.security:security-crypto:1.1.0-alpha06'
  implementation 'com.sun.mail:android-mail:1.6.7'
  implementation 'com.sun.mail:android-activation:1.6.7'
+ implementation 'com.google.mlkit:text-recognition:16.0.1'
 }

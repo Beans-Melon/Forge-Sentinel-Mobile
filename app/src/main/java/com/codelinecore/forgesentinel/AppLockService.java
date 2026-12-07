@@ -168,7 +168,7 @@ public class AppLockService extends Service {
         return new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("FS App Locker Active")
                 .setContentText("Protecting " + AppLockConfig.getLockedPackages(this).size() + " app(s)")
-                .setSmallIcon(R.drawable.fs_icon)
+                .setSmallIcon(R.drawable.ic_stat_fs)
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
