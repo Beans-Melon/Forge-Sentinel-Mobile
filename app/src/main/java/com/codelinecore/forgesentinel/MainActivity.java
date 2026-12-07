@@ -69,6 +69,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class MainActivity extends Activity {
     public static final String EXTRA_OPEN_NOTEBOOK_COMPOSER = "open_notebook_composer";
+    public static final String EXTRA_OPEN_BUDGET = "open_budget";
+    public static final String EXTRA_OPEN_BUDGET_ADD = "open_budget_add";
     private String appVersion = "v0.21";
     private static final long POLL_INTERVAL_MS = 5000L;
     private static final int REQ_BATCH_UNINSTALL = 4201;
@@ -218,6 +220,12 @@ public class MainActivity extends Activity {
             Intent nb = new Intent(this, com.codelinecore.forgesentinel.notebook.FsNotebookActivity.class);
             nb.putExtra(com.codelinecore.forgesentinel.notebook.FsNotebookActivity.EXTRA_OPEN_COMPOSER, true);
             startActivity(nb);
+        } else if (getIntent() != null && (getIntent().getBooleanExtra(EXTRA_OPEN_BUDGET, false)
+                || getIntent().getBooleanExtra(EXTRA_OPEN_BUDGET_ADD, false))) {
+            Intent bi = new Intent(this, com.codelinecore.forgesentinel.budget.BudgetingActivity.class);
+            bi.putExtra(com.codelinecore.forgesentinel.budget.BudgetingActivity.EXTRA_OPEN_ADD,
+                    getIntent().getBooleanExtra(EXTRA_OPEN_BUDGET_ADD, false));
+            startActivity(bi);
         }
 
         ScrollView scroll = new ScrollView(this);
@@ -419,6 +427,7 @@ public class MainActivity extends Activity {
                 UiTheme.miniPill(this, "Installments", () -> startActivity(new Intent(this, InstallmentCalculatorActivity.class))),
                 UiTheme.miniPill(this, "FS Uninstaller", () -> startActivity(new Intent(this, UninstallerActivity.class))),
                 UiTheme.miniPill(this, "FS Notebook", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.notebook.FsNotebookActivity.class))),
+                UiTheme.miniPill(this, "Budgeting", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.budget.BudgetingActivity.class))),
                 UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE)),
                 UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY))), 0);
         UiTheme.add(this, pane, suiteCard, 8);
