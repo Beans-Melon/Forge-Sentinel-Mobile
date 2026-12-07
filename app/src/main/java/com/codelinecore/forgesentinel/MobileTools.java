@@ -38,11 +38,13 @@ final class MobileTools {
         final String name;
         final long sizeBytes;
         final String mimeType;
+        final String path;
 
-        LargeFile(String name, long sizeBytes, String mimeType) {
+        LargeFile(String name, long sizeBytes, String mimeType, String path) {
             this.name = name;
             this.sizeBytes = sizeBytes;
             this.mimeType = mimeType;
+            this.path = path;
         }
     }
 
@@ -224,7 +226,8 @@ final class MobileTools {
         String[] projection = {
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.MIME_TYPE
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.DATA
         };
         Uri collection = MediaStore.Files.getContentUri("external");
         try (Cursor c = ctx.getContentResolver().query(
@@ -238,12 +241,14 @@ final class MobileTools {
             int nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
             int sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE);
             int mimeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE);
+            int dataCol = c.getColumnIndex(MediaStore.MediaColumns.DATA);
             while (c.moveToNext() && list.size() < limit) {
                 String name = c.getString(nameCol);
                 long size = c.getLong(sizeCol);
                 String mime = c.getString(mimeCol);
+                String path = dataCol >= 0 ? c.getString(dataCol) : "";
                 if (name != null && size > 0) {
-                    list.add(new LargeFile(name, size, mime != null ? mime : "file"));
+                    list.add(new LargeFile(name, size, mime != null ? mime : "file", path != null ? path : ""));
                 }
             }
         } catch (SecurityException ignored) {

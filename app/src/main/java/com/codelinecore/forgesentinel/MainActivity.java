@@ -404,6 +404,7 @@ public class MainActivity extends Activity {
                 UiTheme.miniPill(this, "Holy Bible", () -> startActivity(new Intent(this, HolyBibleActivity.class))),
                 UiTheme.miniPill(this, "Metals Calc", () -> startActivity(new Intent(this, MetalsValuationActivity.class))),
                 UiTheme.miniPill(this, "Installments", () -> startActivity(new Intent(this, InstallmentCalculatorActivity.class))),
+                UiTheme.miniPill(this, "FS Uninstaller", () -> startActivity(new Intent(this, UninstallerActivity.class))),
                 UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY))), 0);
         UiTheme.add(this, pane, suiteCard, 8);
 
@@ -728,7 +729,7 @@ public class MainActivity extends Activity {
 
         LinearLayout guardCard = UiTheme.card(this);
         LinearLayout guardHeader = UiTheme.horizontal(this);
-        TextView guardTitle = UiTheme.text(this, "INTRUDER GUARD (LOCKWATCH)", 11, UiTheme.TEXT_MUTED, true);
+        TextView guardTitle = UiTheme.text(this, "INTRUDER GUARD", 11, UiTheme.TEXT_MUTED, true);
         guardHeader.addView(guardTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         intruderBadge = UiTheme.badge(this, "SETUP", UiTheme.AMBER);
         LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(
@@ -2222,14 +2223,42 @@ public class MainActivity extends Activity {
                     sb.append(i + 1).append(". ").append(f.name)
                             .append(" — ").append(MobileTools.formatSize(f.sizeBytes)).append("\n");
                 }
+                sb.append("\nTap here or any item in the popup to open in FS File Manager.");
             }
             String result = sb.toString().trim();
             handler.post(() -> {
                 if (toolsLargeFilesBody != null) {
                     toolsLargeFilesBody.setText(result);
+                    if (!files.isEmpty()) {
+                        toolsLargeFilesBody.setOnClickListener(v -> showLargeFilesPicker(files));
+                    }
+                }
+                if (!files.isEmpty()) {
+                    showLargeFilesPicker(files);
                 }
             });
         });
+    }
+
+    private void showLargeFilesPicker(List<MobileTools.LargeFile> files) {
+        String[] labels = new String[files.size()];
+        for (int i = 0; i < files.size(); i++) {
+            MobileTools.LargeFile f = files.get(i);
+            labels[i] = (i + 1) + ". " + f.name + "  (" + MobileTools.formatSize(f.sizeBytes) + ")";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Large Files — Open in FS File Manager")
+                .setItems(labels, (d, which) -> {
+                    MobileTools.LargeFile f = files.get(which);
+                    Intent i = new Intent(this, FileManagerActivity.class);
+                    if (f.path != null && !f.path.isEmpty()) {
+                        i.putExtra(FileManagerActivity.EXTRA_INITIAL_DIR, f.path);
+                    }
+                    i.putExtra(FileManagerActivity.EXTRA_INITIAL_SEARCH, f.name);
+                    startActivity(i);
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void launchDeadPixelTest() {

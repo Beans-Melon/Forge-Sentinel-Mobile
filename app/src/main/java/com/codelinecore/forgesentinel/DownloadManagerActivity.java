@@ -42,14 +42,13 @@ public class DownloadManagerActivity extends Activity {
     static final String EXTRA_TORRENT_URI = "dl_torrent_uri";
     private static final int REQ_SAVE_FILE = 5201;
     private static final int REQ_PICK_TORRENT = 5202;
-
-    private enum Filter {
-        ALL, MEDIA, TORRENTS, FILES
-    }
+    private static final int REQ_PICK_HASH_FILE = 5203;
+    private static final int REQ_PICK_ZIP_FILE = 5204;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SegmentedDownloader.TransferControl transfer;
+    private DownloadProEngine dlPro;
 
     private EditText urlInput;
     private EditText nameInput;
@@ -64,11 +63,9 @@ public class DownloadManagerActivity extends Activity {
     private Button pauseBtn;
     private LinearLayout transferActions;
 
-    private Filter activeFilter = Filter.ALL;
-    private Button filterAllBtn;
-    private Button filterMediaBtn;
-    private Button filterTorrentBtn;
-    private Button filterFilesBtn;
+    private DownloadProEngine.FileCategory activeCategory = DownloadProEngine.FileCategory.ALL;
+    private final List<Button> categoryButtons = new ArrayList<>();
+    private Button sniffedBtn;
     private LinearLayout nativeTorrentsContainer;
     private LinearLayout historyContainer;
 
@@ -98,6 +95,7 @@ public class DownloadManagerActivity extends Activity {
         }
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
+        dlPro = new DownloadProEngine(this);
 
         LinearLayout root = UiTheme.vertical(this);
         root.setBackgroundColor(UiTheme.BG);
@@ -113,6 +111,15 @@ public class DownloadManagerActivity extends Activity {
         topBar.addView(UiTheme.badge(this, "FS ENGINE", UiTheme.ORANGE));
         UiTheme.add(this, root, topBar, 2);
         root.addView(UiTheme.divider(this));
+
+        sniffedBtn = UiTheme.miniPill(this, "Browser Media", this::showSniffedMediaDialog);
+        UiTheme.add(this, root, UiTheme.horizontalRail(this,
+                UiTheme.miniPill(this, "+ Batch Grab", this::showBatchGrabDialog),
+                sniffedBtn,
+                UiTheme.miniPill(this, "+ Queue", this::enqueueCurrentInputs),
+                UiTheme.miniPill(this, "Engine Settings", this::showEngineSettingsDialog),
+                UiTheme.miniPill(this, "Verify Hash", () -> pickFileForAction(REQ_PICK_HASH_FILE, "*/*")),
+                UiTheme.miniPill(this, "Unzip", () -> pickFileForAction(REQ_PICK_ZIP_FILE, "application/zip"))), 8);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -188,22 +195,15 @@ public class DownloadManagerActivity extends Activity {
         nativeTorrentsContainer = UiTheme.vertical(this);
         UiTheme.add(this, body, nativeTorrentsContainer, 10);
 
-        // History Filter Bar
-        LinearLayout filterBar = UiTheme.horizontal(this);
-        filterBar.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
-        int p = UiTheme.dp(this, 4);
-        filterBar.setPadding(p, p, p, p);
-        filterAllBtn = createFilterBtn("All", () -> setFilter(Filter.ALL));
-        filterMediaBtn = createFilterBtn("Media", () -> setFilter(Filter.MEDIA));
-        filterTorrentBtn = createFilterBtn("Torrents", () -> setFilter(Filter.TORRENTS));
-        filterFilesBtn = createFilterBtn("Files", () -> setFilter(Filter.FILES));
-        Button[] fBtns = {filterAllBtn, filterMediaBtn, filterTorrentBtn, filterFilesBtn};
-        for (int i = 0; i < fBtns.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) lp.leftMargin = UiTheme.dp(this, 2);
-            filterBar.addView(fBtns[i], lp);
+        // Smart Category Filter Rail (Roll-to-Side)
+        List<View> catViews = new ArrayList<>();
+        categoryButtons.clear();
+        for (DownloadProEngine.FileCategory cat : DownloadProEngine.FileCategory.values()) {
+            Button cb = UiTheme.miniPill(this, cat.label, () -> setCategory(cat));
+            categoryButtons.add(cb);
+            catViews.add(cb);
         }
-        UiTheme.add(this, body, filterBar, 8);
+        UiTheme.add(this, body, UiTheme.horizontalRail(this, catViews.toArray(new View[0])), 8);
 
         historyContainer = UiTheme.vertical(this);
         UiTheme.add(this, body, historyContainer, 10);
@@ -221,13 +221,15 @@ public class DownloadManagerActivity extends Activity {
 
         applyIncomingExtras(savedInstanceState == null);
         selectFormat(selectedFormat);
-        setFilter(Filter.ALL);
+        setCategory(DownloadProEngine.FileCategory.ALL);
         renderNativeTorrents();
+        updateSniffedBadge();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        updateSniffedBadge();
         handler.removeCallbacks(torrentRefreshTicker);
         handler.post(torrentRefreshTicker);
     }
@@ -266,10 +268,20 @@ public class DownloadManagerActivity extends Activity {
         }
     }
 
-    private Button createFilterBtn(String label, Runnable r) {
-        Button b = UiTheme.compactButton(this, label, r);
-        b.setTextSize(12);
-        return b;
+    private void setCategory(DownloadProEngine.FileCategory cat) {
+        activeCategory = cat;
+        DownloadProEngine.FileCategory[] all = DownloadProEngine.FileCategory.values();
+        for (int i = 0; i < all.length && i < categoryButtons.size(); i++) {
+            UiTheme.styleSelection(categoryButtons.get(i), all[i] == cat);
+        }
+        renderHistory();
+    }
+
+    private void updateSniffedBadge() {
+        if (sniffedBtn != null) {
+            int count = DownloadProEngine.getSniffedMedia().size();
+            sniffedBtn.setText(count > 0 ? "Media (" + count + ")" : "Browser Media");
+        }
     }
 
     private void selectFormat(String fmt) {
@@ -286,17 +298,7 @@ public class DownloadManagerActivity extends Activity {
         }
     }
 
-    private void setFilter(Filter f) {
-        activeFilter = f;
-        styleFilter(filterAllBtn, f == Filter.ALL);
-        styleFilter(filterMediaBtn, f == Filter.MEDIA);
-        styleFilter(filterTorrentBtn, f == Filter.TORRENTS);
-        styleFilter(filterFilesBtn, f == Filter.FILES);
-        renderHistory();
-    }
-
-    private void styleFilter(Button b, boolean sel) {
-        UiTheme.styleSelection(b, sel);
+        selectFormat(selectedFormat);
     }
 
     private void onStartClick() {
@@ -306,6 +308,20 @@ public class DownloadManagerActivity extends Activity {
             Toast.makeText(this, "Enter a URL or magnet link", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (dlPro.isWifiOnly() && !DownloadProEngine.isWifiConnected(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Wi-Fi Only Mode Active")
+                    .setMessage("You are currently on a non-Wi-Fi network. Download anyway or add to Queue?")
+                    .setPositiveButton("Add to Queue", (d, w) -> enqueueCurrentInputs())
+                    .setNeutralButton("Download Anyway", (d, w) -> proceedWithStart(url))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        proceedWithStart(url);
+    }
+
+    private void proceedWithStart(String url) {
         String lower = url.toLowerCase(Locale.US);
         if (lower.startsWith("magnet:")) {
             executor.execute(() -> {
@@ -393,6 +409,39 @@ public class DownloadManagerActivity extends Activity {
             run32SegmentDownload(activeUrl, activeName, data.getData());
         } else if (requestCode == REQ_PICK_TORRENT) {
             startNativeTorrent(data.getData());
+        } else if (requestCode == REQ_PICK_HASH_FILE) {
+            Uri uri = data.getData();
+            Toast.makeText(this, "Computing MD5 & SHA-256…", Toast.LENGTH_SHORT).show();
+            executor.execute(() -> {
+                try {
+                    String hashes = DownloadProEngine.computeHashes(this, uri);
+                    handler.post(() -> new AlertDialog.Builder(this)
+                            .setTitle("File Checksum")
+                            .setMessage(hashes)
+                            .setPositiveButton("Copy", (d, w) -> copyText("Checksums", hashes))
+                            .setNegativeButton("Close", null)
+                            .show());
+                } catch (Exception ex) {
+                    handler.post(() -> Toast.makeText(this, "Hash failed: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
+        } else if (requestCode == REQ_PICK_ZIP_FILE) {
+            Uri uri = data.getData();
+            File dest = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS), "FS-Extracted-" + System.currentTimeMillis());
+            Toast.makeText(this, "Extracting ZIP…", Toast.LENGTH_SHORT).show();
+            executor.execute(() -> {
+                try {
+                    int count = DownloadProEngine.extractZip(this, uri, dest);
+                    handler.post(() -> new AlertDialog.Builder(this)
+                            .setTitle("ZIP Extracted")
+                            .setMessage("Extracted " + count + " file(s) to:\n" + dest.getAbsolutePath())
+                            .setPositiveButton("OK", null)
+                            .show());
+                } catch (Exception ex) {
+                    handler.post(() -> Toast.makeText(this, "Unzip failed: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
         }
     }
 
@@ -546,24 +595,22 @@ public class DownloadManagerActivity extends Activity {
 
     private void renderHistory() {
         historyContainer.removeAllViews();
+        if (activeCategory == DownloadProEngine.FileCategory.QUEUE) {
+            renderQueueItems();
+            return;
+        }
         List<DownloadHistory.Entry> all = DownloadHistory.list(this);
         List<DownloadHistory.Entry> filtered = new ArrayList<>();
         for (DownloadHistory.Entry e : all) {
-            String n = e.fileName.toLowerCase(Locale.US);
-            String u = e.url.toLowerCase(Locale.US);
-            boolean isTorrent = n.endsWith(".torrent") || u.startsWith("magnet:");
-            boolean isMedia = n.endsWith(".mp4") || n.endsWith(".mp3") || n.endsWith(".m4a") || n.endsWith(".webm") || n.endsWith(".mkv");
-            if (activeFilter == Filter.ALL
-                    || (activeFilter == Filter.TORRENTS && isTorrent)
-                    || (activeFilter == Filter.MEDIA && isMedia)
-                    || (activeFilter == Filter.FILES && !isTorrent && !isMedia)) {
+            DownloadProEngine.FileCategory cat = DownloadProEngine.categorize(e.fileName, e.url);
+            if (activeCategory == DownloadProEngine.FileCategory.ALL || cat == activeCategory) {
                 filtered.add(e);
             }
         }
 
         if (filtered.isEmpty()) {
             LinearLayout card = UiTheme.card(this);
-            UiTheme.add(this, card, UiTheme.text(this, "No downloads in this category yet.", 13, UiTheme.TEXT_MUTED, false), 0);
+            UiTheme.add(this, card, UiTheme.text(this, "No downloads in " + activeCategory.label + " yet.", 12, UiTheme.TEXT_MUTED, false), 0);
             UiTheme.add(this, historyContainer, card, 8);
             return;
         }
@@ -571,12 +618,10 @@ public class DownloadManagerActivity extends Activity {
         for (DownloadHistory.Entry e : filtered) {
             LinearLayout card = UiTheme.card(this);
             LinearLayout hdr = UiTheme.horizontal(this);
-            String nLower = e.fileName.toLowerCase(Locale.US);
-            String tag = (nLower.endsWith(".torrent") || e.url.toLowerCase(Locale.US).startsWith("magnet:")) ? "TOR"
-                    : (nLower.endsWith(".mp4") || nLower.endsWith(".mkv") ? "MP4"
-                    : (nLower.endsWith(".mp3") || nLower.endsWith(".m4a") ? "AUDIO" : "FILE"));
+            String tag = DownloadProEngine.categorize(e.fileName, e.url).label.toUpperCase(Locale.US);
+            if ("ALL".equals(tag)) tag = "FILE";
             hdr.addView(UiTheme.badge(this, tag, e.success ? UiTheme.GREEN : UiTheme.RED));
-            TextView title = UiTheme.text(this, "  " + e.fileName, 14, UiTheme.TEXT_PRIMARY, true);
+            TextView title = UiTheme.text(this, "  " + e.fileName, 13, UiTheme.TEXT_PRIMARY, true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             hdr.addView(title, lp);
             UiTheme.add(this, card, hdr, 4);
@@ -586,13 +631,169 @@ public class DownloadManagerActivity extends Activity {
                     11, UiTheme.TEXT_MUTED, false), 6);
 
             UiTheme.add(this, card, UiTheme.row2(this,
-                    UiTheme.compactButton(this, "Use / Re-download", () -> {
+                    UiTheme.compactButton(this, "Re-download", () -> {
                         urlInput.setText(e.url);
                         nameInput.setText(e.fileName);
                     }),
                     UiTheme.compactButton(this, "Copy URL", () -> copyText("Download URL", e.url))), 0);
             UiTheme.add(this, historyContainer, card, 8);
         }
+    }
+
+    private void renderQueueItems() {
+        List<DownloadProEngine.QueueItem> qList = dlPro.getQueue();
+        if (qList.isEmpty()) {
+            LinearLayout card = UiTheme.card(this);
+            UiTheme.add(this, card, UiTheme.text(this, "Download Queue is empty. Use + Queue or + Batch Grab.", 12, UiTheme.TEXT_MUTED, false), 0);
+            UiTheme.add(this, historyContainer, card, 8);
+            return;
+        }
+        for (DownloadProEngine.QueueItem q : qList) {
+            LinearLayout card = UiTheme.card(this);
+            LinearLayout hdr = UiTheme.horizontal(this);
+            hdr.addView(UiTheme.badge(this, q.category.toUpperCase(Locale.US), UiTheme.ORANGE));
+            hdr.addView(UiTheme.text(this, "  " + q.filename, 13, UiTheme.TEXT_PRIMARY, true),
+                    new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            UiTheme.add(this, card, hdr, 4);
+            UiTheme.add(this, card, UiTheme.text(this, q.url, 10, UiTheme.TEXT_MUTED, false), 6);
+            UiTheme.add(this, card, UiTheme.row2(this,
+                    UiTheme.primaryButton(this, "Start Now", () -> {
+                        urlInput.setText(q.url);
+                        nameInput.setText(q.filename);
+                        activeReferer = q.referer;
+                        activeCookie = q.cookie;
+                        dlPro.removeQueueItem(q.id);
+                        renderHistory();
+                        onStartClick();
+                    }),
+                    UiTheme.compactButton(this, "Remove", () -> {
+                        dlPro.removeQueueItem(q.id);
+                        renderHistory();
+                    })), 0);
+            UiTheme.add(this, historyContainer, card, 8);
+        }
+    }
+
+    private void enqueueCurrentInputs() {
+        String url = urlInput.getText().toString().trim();
+        if (url.isEmpty()) {
+            Toast.makeText(this, "Enter a URL first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String name = nameInput.getText().toString().trim();
+        dlPro.enqueue(url, name, activeReferer, activeCookie);
+        Toast.makeText(this, "Added to Queue", Toast.LENGTH_SHORT).show();
+        setCategory(DownloadProEngine.FileCategory.QUEUE);
+    }
+
+    private void showBatchGrabDialog() {
+        EditText et = new EditText(this);
+        et.setHint("Paste links (one per line or HTML snippet)…");
+        et.setMinLines(5);
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+            CharSequence clip = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+            if (clip != null) et.setText(clip.toString());
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Batch Link Grabber")
+                .setView(et)
+                .setPositiveButton("Grab All to Queue", (d, w) -> {
+                    List<String> links = DownloadProEngine.extractLinks(et.getText().toString());
+                    for (String link : links) {
+                        dlPro.enqueue(link, "", "", "");
+                    }
+                    Toast.makeText(this, "Queued " + links.size() + " link(s)", Toast.LENGTH_SHORT).show();
+                    setCategory(DownloadProEngine.FileCategory.QUEUE);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showSniffedMediaDialog() {
+        List<DownloadProEngine.SniffedMedia> list = DownloadProEngine.getSniffedMedia();
+        if (list.isEmpty()) {
+            Toast.makeText(this, "No media sniffed yet. Browse a page in FS Browser first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            labels[i] = "[" + list.get(i).kind + "] " + list.get(i).filename;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Detected Browser Media (" + list.size() + ")")
+                .setItems(labels, (d, which) -> {
+                    DownloadProEngine.SniffedMedia m = list.get(which);
+                    urlInput.setText(m.url);
+                    nameInput.setText(m.filename);
+                    Toast.makeText(this, "Loaded " + m.filename, Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("Queue All", (d, w) -> {
+                    for (DownloadProEngine.SniffedMedia m : list) {
+                        dlPro.enqueue(m.url, m.filename, "", "");
+                    }
+                    setCategory(DownloadProEngine.FileCategory.QUEUE);
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showEngineSettingsDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        box.setPadding(UiTheme.dp(this, 16), UiTheme.dp(this, 12), UiTheme.dp(this, 16), UiTheme.dp(this, 8));
+
+        TextView threadTv = UiTheme.text(this, "Parallel Threads: " + dlPro.getThreadCount(), 12, UiTheme.TEXT_PRIMARY, true);
+        UiTheme.add(this, box, threadTv, 4);
+        List<View> tPills = new ArrayList<>();
+        for (int t : new int[]{1, 4, 8, 16, 32}) {
+            tPills.add(UiTheme.miniPill(this, t + "T", () -> {
+                dlPro.setThreadCount(t);
+                threadTv.setText("Parallel Threads: " + t);
+            }));
+        }
+        UiTheme.add(this, box, UiTheme.horizontalRail(this, tPills.toArray(new View[0])), 8);
+
+        TextView speedTv = UiTheme.text(this, "Speed Limit: " + (dlPro.getSpeedLimitKbps() == 0 ? "Unlimited" : dlPro.getSpeedLimitKbps() + " KB/s"),
+                12, UiTheme.TEXT_PRIMARY, true);
+        UiTheme.add(this, box, speedTv, 4);
+        List<View> sPills = new ArrayList<>();
+        for (int kb : new int[]{0, 256, 512, 1024, 2048, 5120}) {
+            String lbl = kb == 0 ? "Max" : (kb >= 1024 ? (kb / 1024) + "MB/s" : kb + "KB/s");
+            sPills.add(UiTheme.miniPill(this, lbl, () -> {
+                dlPro.setSpeedLimitKbps(kb);
+                speedTv.setText("Speed Limit: " + (kb == 0 ? "Unlimited" : kb + " KB/s"));
+            }));
+        }
+        UiTheme.add(this, box, UiTheme.horizontalRail(this, sPills.toArray(new View[0])), 8);
+
+        android.widget.CheckBox wifiCb = new android.widget.CheckBox(this);
+        wifiCb.setText("Wi-Fi Only Downloads");
+        wifiCb.setChecked(dlPro.isWifiOnly());
+        wifiCb.setOnCheckedChangeListener((v, checked) -> dlPro.setWifiOnly(checked));
+        UiTheme.add(this, box, wifiCb, 6);
+
+        UiTheme.add(this, box, UiTheme.row2(this,
+                UiTheme.compactButton(this, "UA: Android", () -> {
+                    dlPro.setUserAgent(DownloadProEngine.UA_ANDROID_CHROME);
+                    Toast.makeText(this, "User-Agent: Android Chrome", Toast.LENGTH_SHORT).show();
+                }),
+                UiTheme.compactButton(this, "UA: Desktop", () -> {
+                    dlPro.setUserAgent(DownloadProEngine.UA_DESKTOP_CHROME);
+                    Toast.makeText(this, "User-Agent: Desktop Chrome", Toast.LENGTH_SHORT).show();
+                })), 0);
+
+        new AlertDialog.Builder(this)
+                .setTitle("FS Download Engine Settings")
+                .setView(box)
+                .setPositiveButton("Done", null)
+                .show();
+    }
+
+    private void pickFileForAction(int reqCode, String mime) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(mime);
+        startActivityForResult(i, reqCode);
     }
 
     private void copyText(String label, String val) {

@@ -75,7 +75,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * FS Scanner Pro — 1:1 CamScanner-style Document & ID Scanner for Forge Sentinel Mobile:
+ * FS Scanner Pro — Document & ID Scanner for Forge Sentinel Mobile:
  * - Live Camera2 preview with smoothed real-time edge detection & green overlay
  * - Auto-Capture when document is steady, Zoom (1x-3x), Flash/Torch, DIN/ANSI Aspect Ratios
  * - Automatic angled-document straightening on Live Cam, System Cam, and Imported Photos

@@ -20,7 +20,7 @@ import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Pro file operations for FS File Manager (Solid Explorer-inspired):
+ * Pro file operations for FS File Manager:
  * ZIP archiving & safe extraction, AES-256-GCM file encryption/decryption,
  * recursive copy/delete, folder size analysis, and recursive deep search.
  */

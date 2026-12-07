@@ -230,7 +230,7 @@ final class DocumentPerspective {
     }
 
     /**
-     * CamScanner-style Magic Color Pro: flattens uneven lighting/shadows using a
+     * Magic Color Pro: flattens uneven lighting/shadows using a
      * local illumination map and boosts contrast & color clarity.
      */
     static Bitmap toMagicColorPro(Bitmap src) {

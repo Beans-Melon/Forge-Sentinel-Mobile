@@ -11,7 +11,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Persists Lockwatch-style intruder guard settings, biometric app lock, failed attempt counter,
+ * Persists intruder guard settings, biometric app lock, failed attempt counter,
  * and local evidence storage.
  */
 final class IntruderConfig {

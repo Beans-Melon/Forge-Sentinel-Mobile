@@ -46,7 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * FS File Manager Pro (Solid Explorer-inspired):
+ * FS File Manager Pro:
  * - Dual-Pane workspace (Pane A / Pane B + Split View) with 1-tap Copy/Move to Other Pane
  * - Multi-select batch Copy, Move, Zip, AES-256-GCM Encrypt/Decrypt, Delete
  * - Built-in ZIP archive browser & Zip-Slip-safe extractor
@@ -56,6 +56,8 @@ import java.util.concurrent.Executors;
  */
 public class FileManagerActivity extends Activity {
 
+    public static final String EXTRA_INITIAL_DIR = "extra_initial_dir";
+    public static final String EXTRA_INITIAL_SEARCH = "extra_initial_search";
     private static final String PREFS_BOOKMARKS = "fs_fm_bookmarks";
 
     private enum SortMode { NAME, SIZE, DATE }
@@ -105,6 +107,21 @@ public class FileManagerActivity extends Activity {
                 ? Environment.getExternalStorageDirectory()
                 : getFilesDir();
         dirA = rootDir;
+        if (getIntent() != null) {
+            String initDir = getIntent().getStringExtra(EXTRA_INITIAL_DIR);
+            if (initDir != null && !initDir.trim().isEmpty()) {
+                File f = new File(initDir.trim());
+                if (f.isFile() && f.getParentFile() != null) {
+                    dirA = f.getParentFile();
+                } else if (f.isDirectory()) {
+                    dirA = f;
+                }
+            }
+            String initSearch = getIntent().getStringExtra(EXTRA_INITIAL_SEARCH);
+            if (initSearch != null && !initSearch.trim().isEmpty()) {
+                searchQuery = initSearch.trim();
+            }
+        }
         File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         dirB = (dl != null && dl.exists()) ? dl : rootDir;
 

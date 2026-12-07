@@ -96,6 +96,10 @@
             android:exported="false"
             android:launchMode="singleTask" />
 
+        <activity
+            android:name=".UninstallerActivity"
+            android:exported="false" />
+
         <service
             android:name=".SentinelService"
             android:exported="false"

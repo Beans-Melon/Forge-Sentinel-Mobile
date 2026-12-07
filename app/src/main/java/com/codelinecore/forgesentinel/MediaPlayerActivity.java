@@ -47,7 +47,7 @@ import java.util.concurrent.Executors;
 
 /**
  * FS Media Player — built-in multi-format local & stream video/audio player
- * inspired by VLC with speed control, aspect-ratio scaling, track selection,
+ * Full-screen local media player with speed control, aspect-ratio scaling, track selection,
  * A-B loop, loudness boost, brightness/volume controls, touch lock, sleep timer,
  * MediaStore library browser, and Picture-in-Picture support.
  */

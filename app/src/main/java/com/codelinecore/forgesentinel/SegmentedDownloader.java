@@ -68,12 +68,46 @@ final class SegmentedDownloader {
         }
     }
 
+    private static final class BandwidthLimiter {
+        private final long bytesPerSecond;
+        private long windowStartNs = System.nanoTime();
+        private long bytesInWindow = 0L;
+
+        BandwidthLimiter(long bytesPerSecond) {
+            this.bytesPerSecond = bytesPerSecond;
+        }
+
+        synchronized void consume(int bytes) {
+            if (bytesPerSecond <= 0 || bytes <= 0) return;
+            long now = System.nanoTime();
+            long elapsedNs = now - windowStartNs;
+            if (elapsedNs >= 1_000_000_000L) {
+                windowStartNs = now;
+                bytesInWindow = 0L;
+            }
+            bytesInWindow += bytes;
+            if (bytesInWindow > bytesPerSecond) {
+                long remainingNs = 1_000_000_000L - (System.nanoTime() - windowStartNs);
+                if (remainingNs > 0) {
+                    try {
+                        Thread.sleep(remainingNs / 1_000_000L, (int) (remainingNs % 1_000_000L));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                windowStartNs = System.nanoTime();
+                bytesInWindow = 0L;
+            }
+        }
+    }
+
     private static final class RetryRange extends IOException {
         RetryRange(IOException cause) { super("Segment connection was interrupted.", cause); }
     }
 
     private record Probe(long length, String etag, String resource) {}
-    private record Source(URI url, String cookie, String referer) {}
+    private record Source(URI url, String cookie, String referer, String userAgent,
+                          int maxThreads, int maxRetries, BandwidthLimiter limiter) {}
     private static final class RangeUnavailable extends IOException {
         RangeUnavailable() { super("Server declined a validated byte range."); }
     }
@@ -82,12 +116,26 @@ final class SegmentedDownloader {
 
     static void download(Context context, String url, Uri output, String cookie, String referer,
                          TransferControl control, Listener listener) {
+        DownloadProEngine pro = new DownloadProEngine(context);
+        long limitBytes = pro.getSpeedLimitKbps() > 0 ? pro.getSpeedLimitKbps() * 1024L : 0L;
+        Source source = new Source(
+                DownloadSource.webUrl(url),
+                cookie,
+                referer,
+                pro.getUserAgent(),
+                pro.getThreadCount(),
+                pro.getAutoRetryCount(),
+                limitBytes > 0 ? new BandwidthLimiter(limitBytes) : null);
+        downloadWithSource(context, source, output, control, listener);
+    }
+
+    private static void downloadWithSource(Context context, Source source, Uri output,
+                                           TransferControl control, Listener listener) {
         File stage = null;
         boolean saved = false;
         boolean segmented = false;
         String summary;
         try {
-            Source source = new Source(DownloadSource.webUrl(url), cookie, referer);
             stage = File.createTempFile("fs-download-", ".part", context.getCacheDir());
             checkCancelled(control);
             Probe probe = probe(source);
@@ -158,7 +206,7 @@ final class SegmentedDownloader {
         }
         AtomicLongArray received = new AtomicLongArray(SEGMENTS);
         AtomicIntegerArray states = new AtomicIntegerArray(SEGMENTS);
-        ExecutorService pool = Executors.newFixedThreadPool(POOL_SIZE);
+        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, Math.min(32, source.maxThreads)));
         ExecutorCompletionService<Void> completed = new ExecutorCompletionService<>(pool);
         List<Future<Void>> jobs = new ArrayList<>();
         long started = System.nanoTime();
@@ -219,7 +267,7 @@ final class SegmentedDownloader {
                 readSegment(source, probe, stage, start, end, index, received, control);
                 return;
             } catch (RetryRange interrupted) {
-                if (attempt >= 2) throw interrupted;
+                if (attempt >= source.maxRetries) throw interrupted;
             }
         }
     }
@@ -255,6 +303,7 @@ final class SegmentedDownloader {
                     try {
                         n = in.read(buffer, 0, (int) Math.min(buffer.length, expected - count));
                         if (n < 0) throw new java.io.EOFException("A segment ended before all bytes arrived.");
+                        if (source.limiter != null) source.limiter.consume(n);
                     } catch (IOException disconnected) {
                         throw new RetryRange(disconnected);
                     }
@@ -290,6 +339,7 @@ final class SegmentedDownloader {
                     control.awaitRunning();
                     int n = in.read(buffer);
                     if (n < 0) break;
+                    if (source.limiter != null) source.limiter.consume(n);
                     control.awaitRunning();
                     count += n;
                     if (expected >= 0 && count > expected) throw new IOException("File exceeded its declared length.");
@@ -321,6 +371,8 @@ final class SegmentedDownloader {
                 connection.setConnectTimeout(12000);
                 connection.setReadTimeout(15000);
                 connection.setRequestProperty("Accept-Encoding", "identity");
+                if (source.userAgent != null && !source.userAgent.isEmpty())
+                    connection.setRequestProperty("User-Agent", source.userAgent);
                 if (range != null) connection.setRequestProperty("Range", range);
                 if (etag != null) connection.setRequestProperty("If-Range", etag);
                 if (sendSiteHeaders) {

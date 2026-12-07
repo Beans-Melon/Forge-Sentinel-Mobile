@@ -283,6 +283,7 @@ public class BrowserActivity extends Activity {
                 }
                 if (BrowserShield.isMediaUrl(reqUrl)) {
                     detectedMediaUrls.add(reqUrl);
+                    DownloadProEngine.addSniffedMedia(reqUrl, null);
                     handler.post(BrowserActivity.this::updateMediaButton);
                 }
                 return super.shouldInterceptRequest(view, request);
@@ -292,6 +293,7 @@ public class BrowserActivity extends Activity {
             public void onLoadResource(WebView view, String url) {
                 if (BrowserShield.isMediaUrl(url)) {
                     detectedMediaUrls.add(url);
+                    DownloadProEngine.addSniffedMedia(url, null);
                     updateMediaButton();
                 }
                 super.onLoadResource(view, url);

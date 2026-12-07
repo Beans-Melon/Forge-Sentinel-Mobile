@@ -27,7 +27,7 @@ import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * AES-256-GCM encrypted password vault (UltraPass-inspired) with PBKDF2-HMAC-SHA256
+ * AES-256-GCM encrypted password vault with PBKDF2-HMAC-SHA256
  * key derivation, RFC-6238 Base32 TOTP 2FA codes, password generator, and security audit.
  */
 final class PasswordVault {

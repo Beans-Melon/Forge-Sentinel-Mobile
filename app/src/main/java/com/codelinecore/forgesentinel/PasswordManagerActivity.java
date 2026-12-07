@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * FS Password Manager Pro (UltraPass-inspired):
+ * FS Password Manager Pro:
  * - AES-256-GCM encrypted local vault with PBKDF2-HMAC-SHA256 master password
  * - Built-in 6-digit RFC-6238 TOTP 2FA authenticator
  * - Configurable Password & Passphrase Generator with live strength meter

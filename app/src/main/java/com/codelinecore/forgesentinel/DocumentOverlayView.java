@@ -10,7 +10,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * Draws the real-time CamScanner green quadrilateral overlay and corner handles,
+ * Draws the real-time FS Scanner green quadrilateral overlay and corner handles,
  * and supports touch-dragging the 4 corners when manual adjustment is active.
  */
 final class DocumentOverlayView extends View {
