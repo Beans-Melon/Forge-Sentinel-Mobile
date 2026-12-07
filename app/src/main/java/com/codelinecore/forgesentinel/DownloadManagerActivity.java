@@ -298,9 +298,6 @@ public class DownloadManagerActivity extends Activity {
         }
     }
 
-        selectFormat(selectedFormat);
-    }
-
     private void onStartClick() {
         if (running || choosingDestination) return;
         String url = urlInput.getText().toString().trim();
