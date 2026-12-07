@@ -125,9 +125,81 @@ final class UiTheme {
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         row.addView(left, lp1);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp2.leftMargin = dp(ctx, 8);
+        lp2.leftMargin = dp(ctx, 6);
         row.addView(right, lp2);
         return row;
+    }
+
+    static LinearLayout row3(Context ctx, View v1, View v2, View v3) {
+        LinearLayout row = horizontal(ctx);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        row.addView(v1, lp1);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.leftMargin = dp(ctx, 6);
+        row.addView(v2, lp2);
+        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp3.leftMargin = dp(ctx, 6);
+        row.addView(v3, lp3);
+        return row;
+    }
+
+    /** Horizontal roll-to-side rail for compact action pills without vertical bloat. */
+    static android.widget.HorizontalScrollView horizontalRail(Context ctx, View... items) {
+        android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(ctx);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout track = horizontal(ctx);
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = dp(ctx, 6);
+            track.addView(items[i], lp);
+        }
+        hsv.addView(track);
+        return hsv;
+    }
+
+    /** Up/Down collapsible drawer card; returns the inner body LinearLayout. */
+    static LinearLayout collapsibleCard(
+            Context ctx,
+            LinearLayout parent,
+            String title,
+            String badgeText,
+            int badgeColor,
+            boolean expandedByDefault,
+            int bottomMarginDp) {
+        LinearLayout c = card(ctx);
+        LinearLayout hdr = horizontal(ctx);
+        TextView titleTv = text(ctx, title, 11, TEXT_MUTED, true);
+        titleTv.setLetterSpacing(0.06f);
+        hdr.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (badgeText != null && !badgeText.isEmpty()) {
+            TextView b = badge(ctx, badgeText, badgeColor);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            blp.rightMargin = dp(ctx, 6);
+            hdr.addView(b, blp);
+        }
+
+        TextView chevron = text(ctx, expandedByDefault ? "▴" : "▾", 13, ORANGE, true);
+        chevron.setPadding(dp(ctx, 4), 0, dp(ctx, 2), 0);
+        hdr.addView(chevron);
+
+        LinearLayout body = vertical(ctx);
+        body.setVisibility(expandedByDefault ? View.VISIBLE : View.GONE);
+        body.setPadding(0, dp(ctx, 8), 0, 0);
+
+        hdr.setOnClickListener(v -> {
+            boolean show = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(show ? View.VISIBLE : View.GONE);
+            chevron.setText(show ? "▴" : "▾");
+        });
+
+        c.addView(hdr);
+        c.addView(body);
+        add(ctx, parent, c, bottomMarginDp);
+        return body;
     }
 
     static ProgressBar meter(Context ctx) {
@@ -147,7 +219,7 @@ final class UiTheme {
 
     /** Tier 1: High-emphasis primary CTA button. */
     static Button primaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, BG, 14, true, action);
+        Button b = styledButton(ctx, title, BG, 12, true, 36, 11, 6, action);
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[]{-android.R.attr.state_enabled}, rounded(BORDER, 8, ctx));
         background.addState(new int[0], buttonSurface(ctx, ORANGE, ORANGE, 8));
@@ -159,34 +231,44 @@ final class UiTheme {
 
     /** Tier 2: Outlined secondary action button. */
     static Button secondaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, TEXT_PRIMARY, 13, false, action);
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, false, 32, 10, 5, action);
         b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 8));
         return b;
     }
 
-    /** Tier 3: Compact pill button for 2-up grids and toolbars. */
+    /** Tier 3: Compact pill button for grids and toolbars. */
     static Button compactButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, TEXT_PRIMARY, 13, false, action);
-        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 8));
-        b.setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7));
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, false, 28, 8, 4, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 7));
         return b;
     }
 
-    private static Button styledButton(Context ctx, String title, int fg, int sp, boolean bold, Runnable action) {
+    /** Tier 4: Ultra-compact pill for roll-to-side horizontal rails. */
+    static Button miniPill(Context ctx, String title, Runnable action) {
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, true, 28, 10, 4, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 14));
+        return b;
+    }
+
+    private static Button styledButton(
+            Context ctx, String title, int fg, int sp, boolean bold,
+            int minHeightDp, int padHDp, int padVDp, Runnable action) {
         Button b = new Button(ctx);
         b.setAllCaps(false);
         b.setText(title);
         b.setTextColor(fg);
         b.setTextSize(sp);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (bold) {
             b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         }
         b.setStateListAnimator(null);
-        b.setMinimumHeight(dp(ctx, 48));
-        b.setMinHeight(dp(ctx, 48));
+        b.setMinimumHeight(dp(ctx, minHeightDp));
+        b.setMinHeight(dp(ctx, minHeightDp));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 14), dp(ctx, 11));
+        b.setPadding(dp(ctx, padHDp), dp(ctx, padVDp), dp(ctx, padHDp), dp(ctx, padVDp));
         if (action != null) {
             b.setOnClickListener(v -> action.run());
         }

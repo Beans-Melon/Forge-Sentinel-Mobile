@@ -295,11 +295,6 @@ public class MainActivity extends Activity {
     }
 
     private void buildTabBar(LinearLayout root) {
-        LinearLayout container = UiTheme.vertical(this);
-        container.setBackground(UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 12, this));
-        int p = UiTheme.dp(this, 4);
-        container.setPadding(p, p, p, p);
-
         tabOverviewBtn = createTabButton("Overview", () -> selectTab(Tab.OVERVIEW));
         tabOptimizeBtn = createTabButton("Optimize", () -> selectTab(Tab.OPTIMIZE));
         tabBackupBtn = createTabButton("Backup", () -> selectTab(Tab.BACKUP));
@@ -307,25 +302,19 @@ public class MainActivity extends Activity {
         tabSecurityBtn = createTabButton("Security", () -> selectTab(Tab.SECURITY));
         tabHardwareBtn = createTabButton("Hardware", () -> selectTab(Tab.HARDWARE));
 
-        LinearLayout row1 = UiTheme.horizontal(this);
-        row1.addView(tabOverviewBtn, tabParams());
-        row1.addView(tabOptimizeBtn, tabParams());
-        row1.addView(tabBackupBtn, tabParams());
-
-        LinearLayout row2 = UiTheme.horizontal(this);
-        row2.addView(tabToolsBtn, tabParams());
-        row2.addView(tabSecurityBtn, tabParams());
-        row2.addView(tabHardwareBtn, tabParams());
-
-        UiTheme.add(this, container, row1, 3);
-        UiTheme.add(this, container, row2, 0);
-        UiTheme.add(this, root, container, 10);
+        android.widget.HorizontalScrollView rail = UiTheme.horizontalRail(
+                this, tabOverviewBtn, tabOptimizeBtn, tabBackupBtn, tabToolsBtn, tabSecurityBtn, tabHardwareBtn);
+        LinearLayout barWrap = UiTheme.vertical(this);
+        barWrap.setBackground(UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 10, this));
+        int p = UiTheme.dp(this, 4);
+        barWrap.setPadding(p, p, p, p);
+        barWrap.addView(rail);
+        UiTheme.add(this, root, barWrap, 8);
     }
 
     private Button createTabButton(String label, Runnable onClick) {
-        Button b = UiTheme.compactButton(this, label, onClick);
+        Button b = UiTheme.miniPill(this, label, onClick);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setPadding(UiTheme.dp(this, 3), 0, UiTheme.dp(this, 3), 0);
         return b;
     }
 
@@ -394,85 +383,112 @@ public class MainActivity extends Activity {
 
         UiTheme.add(this, pane, UiTheme.row2(this, batteryTile, thermalTile), 10);
 
-        // Strategic Command Dock
+        // Strategic Command Dock: Tier-1 Boost CTA + Roll-to-Side Module Rail
         LinearLayout suiteCard = UiTheme.card(this);
         LinearLayout suiteHdr = UiTheme.horizontal(this);
         suiteHdr.addView(UiTheme.text(this, "FORGE SENTINEL SUITE", 11, UiTheme.TEXT_MUTED, true),
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         suiteHdr.addView(UiTheme.badge(this, "NATIVE", UiTheme.ORANGE));
-        UiTheme.add(this, suiteCard, suiteHdr, 8);
+        UiTheme.add(this, suiteCard, suiteHdr, 6);
 
         UiTheme.add(this, suiteCard,
-                UiTheme.primaryButton(this, "Boost: Clear Background Apps & Notifs", () -> clearBackgroundAndNotifications(true, true)), 8);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.secondaryButton(this, "FS Browser →", () -> startActivity(new Intent(this, BrowserActivity.class))),
-                UiTheme.secondaryButton(this, "Downloads →", () -> startActivity(new Intent(this, DownloadManagerActivity.class)))), 6);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.secondaryButton(this, "FS Media →", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
-                UiTheme.secondaryButton(this, "FS Scanner →", () -> startActivity(new Intent(this, DocumentScannerActivity.class)))), 6);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "File Manager →", this::openFileManagerDialog),
-                UiTheme.compactButton(this, "FS App Locker →", () -> startActivity(new Intent(this, AppLockActivity.class)))), 6);
-        UiTheme.add(this, suiteCard, UiTheme.compactButton(this, "Security Guard →", () -> selectTab(Tab.SECURITY)), 0);
-        UiTheme.add(this, pane, suiteCard, 10);
+                UiTheme.primaryButton(this, "Boost: Clear Background Apps & Notifs", () -> clearBackgroundAndNotifications(true, true)), 6);
+        UiTheme.add(this, suiteCard, UiTheme.horizontalRail(this,
+                UiTheme.miniPill(this, "FS Browser", () -> startActivity(new Intent(this, BrowserActivity.class))),
+                UiTheme.miniPill(this, "Downloads", () -> startActivity(new Intent(this, DownloadManagerActivity.class))),
+                UiTheme.miniPill(this, "FS Media", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
+                UiTheme.miniPill(this, "FS Scanner", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
+                UiTheme.miniPill(this, "File Manager", this::openFileManagerDialog),
+                UiTheme.miniPill(this, "App Locker", () -> startActivity(new Intent(this, AppLockActivity.class))),
+                UiTheme.miniPill(this, "FS Vault", () -> startActivity(new Intent(this, PasswordManagerActivity.class))),
+                UiTheme.miniPill(this, "Holy Bible", () -> startActivity(new Intent(this, HolyBibleActivity.class))),
+                UiTheme.miniPill(this, "Metals Calc", () -> startActivity(new Intent(this, MetalsValuationActivity.class))),
+                UiTheme.miniPill(this, "Installments", () -> startActivity(new Intent(this, InstallmentCalculatorActivity.class))),
+                UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY))), 0);
+        UiTheme.add(this, pane, suiteCard, 8);
 
+        // Collapsible Up/Down Drawer: App Updates
         LinearLayout updateCard = UiTheme.card(this);
         LinearLayout updateHeader = UiTheme.horizontal(this);
-        TextView updateTitle = UiTheme.text(this, "APP UPDATES (GITHUB RELEASES)", 12, UiTheme.TEXT_MUTED, true);
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        updateHeader.addView(updateTitle, uLp);
+        TextView updateTitle = UiTheme.text(this, "APP UPDATES (GITHUB)", 11, UiTheme.TEXT_MUTED, true);
+        updateHeader.addView(updateTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         updateBadge = UiTheme.badge(this, appVersion.toUpperCase(Locale.US), UiTheme.TEXT_MUTED);
-        updateHeader.addView(updateBadge);
-        UiTheme.add(this, updateCard, updateHeader, 6);
+        LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ubLp.rightMargin = UiTheme.dp(this, 6);
+        updateHeader.addView(updateBadge, ubLp);
+        TextView updateChev = UiTheme.text(this, "▾", 13, UiTheme.ORANGE, true);
+        updateHeader.addView(updateChev);
+        UiTheme.add(this, updateCard, updateHeader, 0);
 
-        updateStatusText = UiTheme.text(this, "Repo: " + UpdateManager.getRepo(this), 13, UiTheme.TEXT_PRIMARY, false);
-        UiTheme.add(this, updateCard, updateStatusText, 6);
+        LinearLayout updateBody = UiTheme.vertical(this);
+        updateBody.setVisibility(View.GONE);
+        updateBody.setPadding(0, UiTheme.dp(this, 8), 0, 0);
+        updateStatusText = UiTheme.text(this, "Repo: " + UpdateManager.getRepo(this), 12, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, updateBody, updateStatusText, 6);
         updateSegmentBar = new SegmentProgressView(this);
         updateSegmentBar.setVisibility(View.GONE);
-        UiTheme.add(this, updateCard, updateSegmentBar, 8);
+        UiTheme.add(this, updateBody, updateSegmentBar, 6);
         updateActionBtn = UiTheme.primaryButton(this, "Check for Updates", this::onUpdateButtonClick);
-        UiTheme.add(this, updateCard, updateActionBtn, 6);
-        UiTheme.add(this, updateCard, UiTheme.compactButton(this, "Update source settings", this::showUpdateRepoDialog), 0);
-        UiTheme.add(this, pane, updateCard, 10);
+        UiTheme.add(this, updateBody, UiTheme.row2(this,
+                updateActionBtn,
+                UiTheme.compactButton(this, "Source Settings", this::showUpdateRepoDialog)), 0);
+        updateCard.addView(updateBody);
+        updateHeader.setOnClickListener(v -> {
+            boolean show = updateBody.getVisibility() != View.VISIBLE;
+            updateBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            updateChev.setText(show ? "▴" : "▾");
+        });
+        UiTheme.add(this, pane, updateCard, 8);
 
+        // Collapsible Up/Down Drawer: Background Monitor Service
         LinearLayout bgCard = UiTheme.card(this);
         LinearLayout bgHeader = UiTheme.horizontal(this);
-        TextView bgTitle = UiTheme.text(this, "BACKGROUND MONITOR SERVICE", 12, UiTheme.TEXT_MUTED, true);
-        LinearLayout.LayoutParams bgLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bgHeader.addView(bgTitle, bgLp);
+        TextView bgTitle = UiTheme.text(this, "BACKGROUND MONITOR", 11, UiTheme.TEXT_MUTED, true);
+        bgHeader.addView(bgTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         bgServiceBadge = UiTheme.badge(this, "STOPPED", UiTheme.TEXT_MUTED);
-        bgHeader.addView(bgServiceBadge);
-        UiTheme.add(this, bgCard, bgHeader, 6);
+        LinearLayout.LayoutParams bgbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bgbLp.rightMargin = UiTheme.dp(this, 6);
+        bgHeader.addView(bgServiceBadge, bgbLp);
+        TextView bgChev = UiTheme.text(this, "▾", 13, UiTheme.ORANGE, true);
+        bgHeader.addView(bgChev);
+        UiTheme.add(this, bgCard, bgHeader, 0);
 
+        LinearLayout bgBody = UiTheme.vertical(this);
+        bgBody.setVisibility(View.GONE);
+        bgBody.setPadding(0, UiTheme.dp(this, 8), 0, 0);
         bgServiceStatusText = UiTheme.text(this, "Keeps live RAM, storage, battery & thermal monitoring active in the background.",
-                13, UiTheme.TEXT_PRIMARY, false);
-        UiTheme.add(this, bgCard, bgServiceStatusText, 6);
-
+                12, UiTheme.TEXT_PRIMARY, false);
+        UiTheme.add(this, bgBody, bgServiceStatusText, 6);
         CheckBox bootCb = new CheckBox(this);
         bootCb.setText("Auto-start on device boot");
         bootCb.setTextColor(UiTheme.TEXT_PRIMARY);
-        bootCb.setTextSize(13);
+        bootCb.setTextSize(12);
         bootCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
         bootCb.setChecked(SentinelService.isStartOnBootEnabled(this));
         bootCb.setOnCheckedChangeListener((v, checked) -> SentinelService.setStartOnBootEnabled(this, checked));
-        UiTheme.add(this, bgCard, bootCb, 8);
-
+        UiTheme.add(this, bgBody, bootCb, 6);
         bgServiceToggleBtn = UiTheme.primaryButton(this, "Start background monitor", this::toggleBackgroundService);
-        UiTheme.add(this, bgCard, bgServiceToggleBtn, 0);
-        UiTheme.add(this, pane, bgCard, 12);
+        UiTheme.add(this, bgBody, bgServiceToggleBtn, 0);
+        bgCard.addView(bgBody);
+        bgHeader.setOnClickListener(v -> {
+            boolean show = bgBody.getVisibility() != View.VISIBLE;
+            bgBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            bgChev.setText(show ? "▴" : "▾");
+        });
+        UiTheme.add(this, pane, bgCard, 8);
 
-        LinearLayout quickCard = UiTheme.card(this);
-        UiTheme.add(this, quickCard, UiTheme.text(this, "QUICK ACTIONS & REPORTS", 12, UiTheme.TEXT_MUTED, true), 8);
-        UiTheme.add(this, quickCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Refresh now", this::refresh),
-                UiTheme.compactButton(this, "Snapshot", this::showScanDialog)), 8);
-        UiTheme.add(this, quickCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Copy report", this::copyReport),
-                UiTheme.compactButton(this, "Share report", this::shareReport)), 8);
-        UiTheme.add(this, quickCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Storage settings", () -> openSetting(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)),
-                UiTheme.compactButton(this, "Battery settings", () -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS))), 0);
-        UiTheme.add(this, pane, quickCard, 6);
+        // Collapsible Up/Down Drawer + Roll-to-Side Rail: Quick Actions & Reports
+        LinearLayout quickBody = UiTheme.collapsibleCard(
+                this, pane, "QUICK ACTIONS & REPORTS", "6", UiTheme.TEXT_MUTED, false, 6);
+        UiTheme.add(this, quickBody, UiTheme.horizontalRail(this,
+                UiTheme.miniPill(this, "Refresh", this::refresh),
+                UiTheme.miniPill(this, "Snapshot", this::showScanDialog),
+                UiTheme.miniPill(this, "Copy Report", this::copyReport),
+                UiTheme.miniPill(this, "Share Report", this::shareReport),
+                UiTheme.miniPill(this, "Storage", () -> openSetting(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)),
+                UiTheme.miniPill(this, "Battery", () -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS))), 0);
     }
 
     private LinearLayout createMetricTile(String label, TextView badge, ProgressBar bar) {
@@ -517,17 +533,15 @@ public class MainActivity extends Activity {
         UiTheme.add(this, pane, UiTheme.row2(this,
                 UiTheme.primaryButton(this, "Clear Background Apps", () -> clearBackgroundAndNotifications(true, false)),
                 UiTheme.primaryButton(this, "Clear Notifications", () -> clearBackgroundAndNotifications(false, true))), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Trim memory & rescan apps", this::optimizeMemoryAndRescan), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Open Android All Apps settings",
-                () -> openSetting(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)), 10);
 
-        LinearLayout optCard = UiTheme.card(this);
-        UiTheme.add(this, optCard, UiTheme.text(this, "STORAGE & USAGE OPTIMIZER", 12, UiTheme.TEXT_MUTED, true), 8);
-        UiTheme.add(this, optCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Find Duplicate Files", this::scanDuplicatesDialog),
-                UiTheme.compactButton(this, "Clean Temp & Empty", this::scanAndCleanJunkDialog)), 8);
-        UiTheme.add(this, optCard, UiTheme.compactButton(this, "App Screen-Time Today (Usage Insights)", this::showAppUsageDialog), 0);
-        UiTheme.add(this, pane, optCard, 12);
+        LinearLayout optToolsBody = UiTheme.collapsibleCard(
+                this, pane, "STORAGE, USAGE & MEMORY TOOLS", "5", UiTheme.TEXT_MUTED, false, 10);
+        UiTheme.add(this, optToolsBody, UiTheme.horizontalRail(this,
+                UiTheme.miniPill(this, "Trim & Rescan", this::optimizeMemoryAndRescan),
+                UiTheme.miniPill(this, "Duplicates", this::scanDuplicatesDialog),
+                UiTheme.miniPill(this, "Clean Temp", this::scanAndCleanJunkDialog),
+                UiTheme.miniPill(this, "Screen Time", this::showAppUsageDialog),
+                UiTheme.miniPill(this, "All Apps", () -> openSetting(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))), 0);
 
         LinearLayout filterBar = UiTheme.horizontal(this);
         filterBar.setBackground(UiTheme.rounded(UiTheme.CARD, 12, this));
@@ -580,37 +594,37 @@ public class MainActivity extends Activity {
         UiTheme.add(this, destCard, backupDestText, 0);
         UiTheme.add(this, pane, destCard, 10);
 
-        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Link Cloud / Drive Folder", this::pickCloudFolder), 8);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "Link WebDAV / Nextcloud Server", this::showWebDavDialog), 8);
-        unlinkCloudBtn = UiTheme.secondaryButton(this, "Unlink cloud destination", () -> {
+        unlinkCloudBtn = UiTheme.miniPill(this, "Unlink", () -> {
             BackupConfig.clearDestination(this);
             refreshBackupUi();
             Toast.makeText(this, "Cloud destination unlinked", Toast.LENGTH_SHORT).show();
         });
-        UiTheme.add(this, pane, unlinkCloudBtn, 12);
+        UiTheme.add(this, pane, UiTheme.horizontalRail(this,
+                UiTheme.primaryButton(this, "Link Cloud / Drive", this::pickCloudFolder),
+                UiTheme.miniPill(this, "WebDAV / Nextcloud", this::showWebDavDialog),
+                unlinkCloudBtn), 10);
 
-        LinearLayout catCard = UiTheme.card(this);
-        UiTheme.add(this, catCard, UiTheme.text(this, "CATEGORIES TO BACK UP", 12, UiTheme.TEXT_MUTED, true), 6);
+        LinearLayout catCardBody = UiTheme.collapsibleCard(
+                this, pane, "CATEGORIES TO BACK UP", "OPTIONS", UiTheme.TEXT_MUTED, false, 10);
         for (BackupConfig.Category cat : BackupConfig.Category.values()) {
             CheckBox cb = new CheckBox(this);
             cb.setText(cat == BackupConfig.Category.CONTACTS ? "Contacts (.vcf)" : cat.label);
             cb.setTextColor(UiTheme.TEXT_PRIMARY);
-            cb.setTextSize(14);
+            cb.setTextSize(13);
             cb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
             cb.setChecked(BackupConfig.isCategoryEnabled(this, cat));
             cb.setOnCheckedChangeListener((v, checked) -> BackupConfig.setCategoryEnabled(this, cat, checked));
-            UiTheme.add(this, catCard, cb, 2);
+            UiTheme.add(this, catCardBody, cb, 2);
         }
 
         CheckBox autoCb = new CheckBox(this);
         autoCb.setText("Auto-transfer new items when app opens");
         autoCb.setTextColor(UiTheme.ORANGE);
-        autoCb.setTextSize(14);
+        autoCb.setTextSize(13);
         autoCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
         autoCb.setChecked(BackupConfig.isAutoTransferEnabled(this));
         autoCb.setOnCheckedChangeListener((v, checked) -> BackupConfig.setAutoTransferEnabled(this, checked));
-        UiTheme.add(this, catCard, autoCb, 0);
-        UiTheme.add(this, pane, catCard, 10);
+        UiTheme.add(this, catCardBody, autoCb, 0);
 
         LinearLayout progCard = UiTheme.card(this);
         UiTheme.add(this, progCard, UiTheme.text(this, "TRANSFER STATUS", 12, UiTheme.TEXT_MUTED, true), 6);
@@ -633,169 +647,186 @@ public class MainActivity extends Activity {
     }
 
     private void buildToolsPane(LinearLayout pane) {
-        UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Sentinel Tools"), 10);
-        UiTheme.add(this, pane, UiTheme.secondaryButton(this, "What’s New?",
-                () -> ReleaseNotes.showHistory(this)), 10);
+        LinearLayout toolsHdr = UiTheme.horizontal(this);
+        toolsHdr.addView(UiTheme.sectionTitle(this, "Sentinel Tools"),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        toolsHdr.addView(UiTheme.miniPill(this, "What’s New?", () -> ReleaseNotes.showHistory(this)));
+        UiTheme.add(this, pane, toolsHdr, 8);
 
-        LinearLayout fmCard = UiTheme.card(this);
-        UiTheme.add(this, fmCard, UiTheme.text(this, "FULL-SCREEN FILE MANAGER & MEDIA PLAYER", 12, UiTheme.TEXT_MUTED, true), 6);
-        UiTheme.add(this, fmCard, UiTheme.text(this,
-                "Full-window file browser with quick storage chips, search, sort, create, rename, delete, duplicate, SHA-256, text editor, PDF export, and local VLC-style FS Media Player.",
-                13, UiTheme.TEXT_PRIMARY, false), 10);
-        UiTheme.add(this, fmCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "File Manager →", this::openFileManagerDialog),
-                UiTheme.primaryButton(this, "FS Media Player →", () -> startActivity(new Intent(this, MediaPlayerActivity.class)))), 0);
-        UiTheme.add(this, pane, fmCard, 10);
+        LinearLayout launchCard = UiTheme.card(this);
+        UiTheme.add(this, launchCard, UiTheme.text(this, "QUICK LAUNCH & CONVERTERS (ROLL →)", 11, UiTheme.TEXT_MUTED, true), 6);
+        UiTheme.add(this, launchCard, UiTheme.horizontalRail(this,
+                UiTheme.primaryButton(this, "File Manager", this::openFileManagerDialog),
+                UiTheme.miniPill(this, "FS Media", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
+                UiTheme.miniPill(this, "FS Scanner", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
+                UiTheme.miniPill(this, "Images → PDF", this::startImagesToPdf),
+                UiTheme.miniPill(this, "SHA-256", this::pickFileToHash),
+                UiTheme.miniPill(this, "APK Export", this::openApkExtractorDialog)), 0);
+        UiTheme.add(this, pane, launchCard, 8);
 
-        LinearLayout suiteCard = UiTheme.card(this);
-        UiTheme.add(this, suiteCard, UiTheme.text(this, "UTILITIES & CONVERTERS", 12, UiTheme.TEXT_MUTED, true), 8);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "FS Scanner (PDF/ID)", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
-                UiTheme.primaryButton(this, "Images → PDF", this::startImagesToPdf)), 8);
-        UiTheme.add(this, suiteCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "File Hasher (SHA-256)", this::pickFileToHash),
-                UiTheme.compactButton(this, "APK Backup / Export", this::openApkExtractorDialog)), 0);
-        UiTheme.add(this, pane, suiteCard, 10);
+        LinearLayout netBody = UiTheme.collapsibleCard(
+                this, pane, "NETWORK & CONNECTIVITY INSPECTOR", "NET", UiTheme.ORANGE, false, 8);
+        toolsNetworkBody = UiTheme.text(this, "Checking active network…", 12, UiTheme.TEXT_PRIMARY, false);
+        toolsNetworkBody.setLineSpacing(UiTheme.dp(this, 2), 1f);
+        UiTheme.add(this, netBody, toolsNetworkBody, 4);
+        toolsLatencyText = UiTheme.text(this, "Tap below to test HTTPS reachability & ISP speed.", 11, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, netBody, toolsLatencyText, 8);
+        UiTheme.add(this, netBody, UiTheme.row3(this,
+                UiTheme.primaryButton(this, "Speed Test", this::runSpeedTest),
+                UiTheme.compactButton(this, "Latency", this::testToolsLatency),
+                UiTheme.compactButton(this, "Wi-Fi", () -> openSetting(Settings.ACTION_WIFI_SETTINGS))), 0);
 
-        LinearLayout netCard = UiTheme.card(this);
-        UiTheme.add(this, netCard, UiTheme.text(this, "NETWORK & CONNECTIVITY INSPECTOR", 12, UiTheme.TEXT_MUTED, true), 6);
-        toolsNetworkBody = UiTheme.text(this, "Checking active network…", 13, UiTheme.TEXT_PRIMARY, false);
-        toolsNetworkBody.setLineSpacing(UiTheme.dp(this, 3), 1f);
-        UiTheme.add(this, netCard, toolsNetworkBody, 6);
-        toolsLatencyText = UiTheme.text(this, "Tap below to test HTTPS reachability & ISP speed.", 12, UiTheme.TEXT_MUTED, false);
-        UiTheme.add(this, netCard, toolsLatencyText, 8);
-        UiTheme.add(this, netCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "Speed & Ping Test", this::runSpeedTest),
-                UiTheme.compactButton(this, "Quick Latency", this::testToolsLatency)), 8);
-        UiTheme.add(this, netCard, UiTheme.compactButton(this, "Wi-Fi Settings", () -> openSetting(Settings.ACTION_WIFI_SETTINGS)), 0);
-        UiTheme.add(this, pane, netCard, 10);
-
-        LinearLayout largeCard = UiTheme.card(this);
-        UiTheme.add(this, largeCard, UiTheme.text(this, "STORAGE & HARDWARE DIAGNOSTICS", 12, UiTheme.TEXT_MUTED, true), 6);
+        LinearLayout largeBody = UiTheme.collapsibleCard(
+                this, pane, "STORAGE & HARDWARE DIAGNOSTICS", "SCAN", UiTheme.TEXT_MUTED, false, 8);
         toolsLargeFilesBody = UiTheme.text(this, "Scan MediaStore for the largest files (≥ 10 MiB) taking up space.",
-                13, UiTheme.TEXT_MUTED, false);
-        toolsLargeFilesBody.setLineSpacing(UiTheme.dp(this, 3), 1f);
-        UiTheme.add(this, largeCard, toolsLargeFilesBody, 8);
-        UiTheme.add(this, largeCard, UiTheme.row2(this,
+                12, UiTheme.TEXT_MUTED, false);
+        toolsLargeFilesBody.setLineSpacing(UiTheme.dp(this, 2), 1f);
+        UiTheme.add(this, largeBody, toolsLargeFilesBody, 8);
+        UiTheme.add(this, largeBody, UiTheme.row2(this,
                 UiTheme.primaryButton(this, "Scan Large Files", this::scanLargestFiles),
                 UiTheme.compactButton(this, "Hardware Sensors", this::showAllSensorsDialog)), 0);
-        UiTheme.add(this, pane, largeCard, 10);
 
         LinearLayout sysCard = UiTheme.card(this);
-        UiTheme.add(this, sysCard, UiTheme.text(this, "WINDOWS ↔ MOBILE COMPANION SYNC", 12, UiTheme.TEXT_MUTED, true), 6);
         LinearLayout lanHdr = UiTheme.horizontal(this);
-        TextView lanTitle = UiTheme.text(this, "Local Wi-Fi Server (Port " + LanSyncService.PORT + ")", 14, UiTheme.TEXT_PRIMARY, true);
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lanHdr.addView(lanTitle, lLp);
+        TextView lanTitle = UiTheme.text(this, "WINDOWS COMPANION (PORT " + LanSyncService.PORT + ")", 11, UiTheme.TEXT_MUTED, true);
+        lanHdr.addView(lanTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         lanSyncBadge = UiTheme.badge(this, "OFF", UiTheme.TEXT_MUTED);
-        lanHdr.addView(lanSyncBadge);
-        UiTheme.add(this, sysCard, lanHdr, 6);
+        LinearLayout.LayoutParams lsbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lsbLp.rightMargin = UiTheme.dp(this, 6);
+        lanHdr.addView(lanSyncBadge, lsbLp);
+        TextView lanChev = UiTheme.text(this, "▾", 13, UiTheme.ORANGE, true);
+        lanHdr.addView(lanChev);
+        UiTheme.add(this, sysCard, lanHdr, 0);
+
+        LinearLayout sysBody = UiTheme.vertical(this);
+        sysBody.setVisibility(View.GONE);
+        sysBody.setPadding(0, UiTheme.dp(this, 8), 0, 0);
         lanSyncStatus = UiTheme.text(this, "Start to pair with Forge Sentinel (Windows) over local Wi-Fi.", 12, UiTheme.TEXT_MUTED, false);
-        UiTheme.add(this, sysCard, lanSyncStatus, 8);
+        UiTheme.add(this, sysBody, lanSyncStatus, 8);
         lanSyncToggleBtn = UiTheme.primaryButton(this, "Start Wi-Fi Companion", this::toggleLanSync);
-        UiTheme.add(this, sysCard, lanSyncToggleBtn, 8);
-        UiTheme.add(this, sysCard, UiTheme.row2(this,
+        UiTheme.add(this, sysBody, lanSyncToggleBtn, 6);
+        UiTheme.add(this, sysBody, UiTheme.row2(this,
                 UiTheme.compactButton(this, "Developer options", () -> openSetting(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)),
                 UiTheme.compactButton(this, "Date & time", () -> openSetting(Settings.ACTION_DATE_SETTINGS))), 0);
+        sysCard.addView(sysBody);
+        lanHdr.setOnClickListener(v -> {
+            boolean show = sysBody.getVisibility() != View.VISIBLE;
+            sysBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            lanChev.setText(show ? "▴" : "▾");
+        });
         UiTheme.add(this, pane, sysCard, 6);
     }
 
     private void buildSecurityPane(LinearLayout pane) {
-        UiTheme.add(this, pane, UiTheme.text(this, "Anti-theft & biometrics", 22, UiTheme.TEXT_PRIMARY, true), 10);
+        UiTheme.add(this, pane, UiTheme.sectionTitle(this, "Security & Anti-Theft"), 8);
 
-        LinearLayout bioCard = UiTheme.card(this);
-        UiTheme.add(this, bioCard, UiTheme.text(this, "BIOMETRIC APP LOCK", 12, UiTheme.TEXT_MUTED, true), 6);
-        CheckBox bioCb = new CheckBox(this);
-        bioCb.setText("Require Biometrics / Device Lock to open Forge Sentinel");
-        bioCb.setTextColor(UiTheme.TEXT_PRIMARY);
-        bioCb.setTextSize(13);
-        bioCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
-        bioCb.setChecked(IntruderConfig.isBiometricLockEnabled(this));
-        bioCb.setOnCheckedChangeListener((v, checked) -> {
-            IntruderConfig.setBiometricLockEnabled(this, checked);
-            Toast.makeText(this, checked ? "Biometric app lock enabled" : "Biometric app lock disabled", Toast.LENGTH_SHORT).show();
-        });
-        UiTheme.add(this, bioCard, bioCb, 8);
-        UiTheme.add(this, bioCard, UiTheme.secondaryButton(this, "Test Biometric prompt", () -> promptBiometricUnlock(true)), 0);
-        UiTheme.add(this, pane, bioCard, 10);
+        // Priority Vault & Locker Bar
+        UiTheme.add(this, pane, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "FS App Locker →", () -> startActivity(new Intent(this, AppLockActivity.class))),
+                UiTheme.primaryButton(this, "FS Vault →", () -> startActivity(new Intent(this, PasswordManagerActivity.class)))), 8);
 
         LinearLayout guardCard = UiTheme.card(this);
         LinearLayout guardHeader = UiTheme.horizontal(this);
-        TextView guardTitle = UiTheme.text(this, "INTRUDER GUARD (LOCKWATCH MODE)", 12, UiTheme.TEXT_MUTED, true);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        guardHeader.addView(guardTitle, gLp);
+        TextView guardTitle = UiTheme.text(this, "INTRUDER GUARD (LOCKWATCH)", 11, UiTheme.TEXT_MUTED, true);
+        guardHeader.addView(guardTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         intruderBadge = UiTheme.badge(this, "SETUP", UiTheme.AMBER);
-        guardHeader.addView(intruderBadge);
+        LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ibLp.rightMargin = UiTheme.dp(this, 6);
+        guardHeader.addView(intruderBadge, ibLp);
+        TextView guardChev = UiTheme.text(this, "▾", 13, UiTheme.ORANGE, true);
+        guardHeader.addView(guardChev);
         UiTheme.add(this, guardCard, guardHeader, 6);
 
         intruderStatusText = UiTheme.text(this,
-                "After 3 wrong unlock attempts: captures front & rear photos, records 5s video, logs GPS location, and sends alert.",
-                13, UiTheme.TEXT_PRIMARY, false);
+                "After 3 wrong unlock attempts: front/rear capture, 5s video, GPS & alert.",
+                12, UiTheme.TEXT_PRIMARY, false);
         UiTheme.add(this, guardCard, intruderStatusText, 6);
+
+        intruderAdminBtn = UiTheme.primaryButton(this, "Activate Device Admin", this::requestIntruderAdmin);
+        UiTheme.add(this, guardCard, UiTheme.row2(this,
+                intruderAdminBtn,
+                UiTheme.secondaryButton(this, "Test Capture", this::triggerTestIntruderCapture)), 0);
+
+        LinearLayout guardDrawer = UiTheme.vertical(this);
+        guardDrawer.setVisibility(View.GONE);
+        guardDrawer.setPadding(0, UiTheme.dp(this, 8), 0, 0);
 
         CheckBox guardCb = new CheckBox(this);
         guardCb.setText("Arm 3-wrong-PIN intruder capture");
         guardCb.setTextColor(UiTheme.ORANGE);
-        guardCb.setTextSize(13);
+        guardCb.setTextSize(12);
         guardCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
         guardCb.setChecked(IntruderConfig.isGuardEnabled(this));
         guardCb.setOnCheckedChangeListener((v, checked) -> {
             IntruderConfig.setGuardEnabled(this, checked);
             refreshIntruderUi();
         });
-        UiTheme.add(this, guardCard, guardCb, 4);
+        UiTheme.add(this, guardDrawer, guardCb, 2);
 
         CheckBox simCb = new CheckBox(this);
         simCb.setText("Alert if SIM card is swapped on reboot");
         simCb.setTextColor(UiTheme.TEXT_PRIMARY);
-        simCb.setTextSize(13);
+        simCb.setTextSize(12);
         simCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
         simCb.setChecked(IntruderConfig.isSimWatchEnabled(this));
         simCb.setOnCheckedChangeListener((v, checked) -> {
             IntruderConfig.setSimWatchEnabled(this, checked);
             Toast.makeText(this, checked ? "SIM-swap watch armed" : "SIM-swap watch disabled", Toast.LENGTH_SHORT).show();
         });
-        UiTheme.add(this, guardCard, simCb, 8);
+        UiTheme.add(this, guardDrawer, simCb, 6);
 
-        intruderAdminBtn = UiTheme.primaryButton(this, "Activate Device Admin (Watch Unlock)", this::requestIntruderAdmin);
-        UiTheme.add(this, guardCard, intruderAdminBtn, 8);
-        UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Startup Setup Wizard", this::showStartupSetupWizard),
-                UiTheme.compactButton(this, "Alert Email & SMTP", this::showEmailAlertDialog)), 8);
-        UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Emergency Password", this::showEmergencyPasswordDialog),
-                UiTheme.compactButton(this, "Alert Webhook URL", this::showWebhookDialog)), 8);
-        UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Loud Alarm Beep", this::toggleLoudBeep),
-                UiTheme.compactButton(this, "Lock Phone Now", this::triggerPhoneLockdown)), 8);
-        UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Link Safety Scanner", this::showLinkSafetyDialog),
-                UiTheme.compactButton(this, "Evidence Log", this::showIntruderEvidenceDialog)), 8);
-        UiTheme.add(this, guardCard, UiTheme.row2(this,
-                UiTheme.primaryButton(this, "FS App Locker →", () -> startActivity(new Intent(this, AppLockActivity.class))),
-                UiTheme.primaryButton(this, "Test Intruder Capture", this::triggerTestIntruderCapture)), 0);
-        UiTheme.add(this, pane, guardCard, 14);
+        UiTheme.add(this, guardDrawer, UiTheme.horizontalRail(this,
+                UiTheme.miniPill(this, "Setup Wizard", this::showStartupSetupWizard),
+                UiTheme.miniPill(this, "Alert Email", this::showEmailAlertDialog),
+                UiTheme.miniPill(this, "Emergency PIN", this::showEmergencyPasswordDialog),
+                UiTheme.miniPill(this, "Webhook URL", this::showWebhookDialog),
+                UiTheme.miniPill(this, "Alarm Beep", this::toggleLoudBeep),
+                UiTheme.miniPill(this, "Lock Phone", this::triggerPhoneLockdown),
+                UiTheme.miniPill(this, "Link Scanner", this::showLinkSafetyDialog),
+                UiTheme.miniPill(this, "Evidence Log", this::showIntruderEvidenceDialog)), 0);
 
-        UiTheme.add(this, pane, UiTheme.text(this, "Security posture audit", 22, UiTheme.TEXT_PRIMARY, true), 10);
+        guardCard.addView(guardDrawer);
+        guardHeader.setOnClickListener(v -> {
+            boolean show = guardDrawer.getVisibility() != View.VISIBLE;
+            guardDrawer.setVisibility(show ? View.VISIBLE : View.GONE);
+            guardChev.setText(show ? "▴" : "▾");
+        });
+        UiTheme.add(this, pane, guardCard, 8);
 
-        LinearLayout summaryCard = UiTheme.card(this);
+        LinearLayout bioBody = UiTheme.collapsibleCard(
+                this, pane, "BIOMETRIC APP LOCK", "LOCK", UiTheme.TEXT_MUTED, false, 8);
+        CheckBox bioCb = new CheckBox(this);
+        bioCb.setText("Require Biometrics / Device Lock to open Forge Sentinel");
+        bioCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        bioCb.setTextSize(12);
+        bioCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        bioCb.setChecked(IntruderConfig.isBiometricLockEnabled(this));
+        bioCb.setOnCheckedChangeListener((v, checked) -> {
+            IntruderConfig.setBiometricLockEnabled(this, checked);
+            Toast.makeText(this, checked ? "Biometric app lock enabled" : "Biometric app lock disabled", Toast.LENGTH_SHORT).show();
+        });
+        UiTheme.add(this, bioBody, bioCb, 6);
+        UiTheme.add(this, bioBody, UiTheme.compactButton(this, "Test Biometric prompt", () -> promptBiometricUnlock(true)), 0);
+
+        LinearLayout auditBody = UiTheme.collapsibleCard(
+                this, pane, "SECURITY POSTURE AUDIT", "AUDIT", UiTheme.ORANGE, false, 6);
         LinearLayout header = UiTheme.horizontal(this);
-        securitySummaryTitle = UiTheme.text(this, "Checking device…", 17, UiTheme.TEXT_PRIMARY, true);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        header.addView(securitySummaryTitle, titleLp);
+        securitySummaryTitle = UiTheme.text(this, "Checking device…", 15, UiTheme.TEXT_PRIMARY, true);
+        header.addView(securitySummaryTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         securitySummaryBadge = UiTheme.badge(this, "AUDIT", UiTheme.ORANGE);
         header.addView(securitySummaryBadge);
-        UiTheme.add(this, summaryCard, header, 6);
+        UiTheme.add(this, auditBody, header, 4);
 
-        securitySummaryDetail = UiTheme.text(this, "Local read-only configuration checks.", 13, UiTheme.TEXT_MUTED, false);
-        UiTheme.add(this, summaryCard, securitySummaryDetail, 0);
-        UiTheme.add(this, pane, summaryCard, 12);
+        securitySummaryDetail = UiTheme.text(this, "Local read-only configuration checks.", 12, UiTheme.TEXT_MUTED, false);
+        UiTheme.add(this, auditBody, securitySummaryDetail, 8);
 
         securityChecksContainer = UiTheme.vertical(this);
-        UiTheme.add(this, pane, securityChecksContainer, 8);
+        UiTheme.add(this, auditBody, securityChecksContainer, 8);
 
-        UiTheme.add(this, pane, UiTheme.primaryButton(this, "Open Android security settings",
-                () -> openSetting(Settings.ACTION_SECURITY_SETTINGS)), 6);
+        UiTheme.add(this, auditBody, UiTheme.compactButton(this, "Open Android security settings",
+                () -> openSetting(Settings.ACTION_SECURITY_SETTINGS)), 0);
     }
 
     private void buildHardwarePane(LinearLayout pane) {

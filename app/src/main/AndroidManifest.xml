@@ -79,6 +79,23 @@
             android:exported="false"
             android:launchMode="singleInstance" />
 
+        <activity
+            android:name=".PasswordManagerActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".HolyBibleActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".MetalsValuationActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".InstallmentCalculatorActivity"
+            android:exported="false"
+            android:launchMode="singleTask" />
+
         <service
             android:name=".SentinelService"
             android:exported="false"
