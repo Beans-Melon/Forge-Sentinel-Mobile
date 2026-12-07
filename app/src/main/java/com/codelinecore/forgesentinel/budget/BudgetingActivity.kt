@@ -1,12 +1,14 @@
 package com.codelinecore.forgesentinel.budget
 
 import android.Manifest
+import android.app.DatePickerDialog
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,17 +28,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -49,9 +56,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -66,6 +75,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -87,6 +99,9 @@ import com.codelinecore.forgesentinel.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 private val BgObsidian = Color(0xFF0A0C10)
@@ -97,11 +112,20 @@ private val TextMain = Color(0xFFF5F7FA)
 private val TextSub = Color(0xFF8C95A6)
 private val WarnAmber = Color(0xFFF4B400)
 private val DangerRed = Color(0xFFE74C3C)
+private val OkGreen = Color(0xFF2ECC71)
+private val BrandOrange = Color(0xFFFF6600)
 
 private enum class BudgetPeriod(val label: String) {
     THIS_MONTH("This month"),
     LAST_MONTH("Last month"),
     ALL_TIME("All time")
+}
+
+private enum class TxFilter(val label: String) {
+    ALL("All"),
+    MONEY_IN("Money in"),
+    MONEY_OUT("Money out"),
+    BANK_SMS("Bank SMS")
 }
 
 class BudgetingActivity : ComponentActivity() {
@@ -145,11 +169,15 @@ private fun BudgetingScreen(
 
     val allTx by dao.observeAll().collectAsState(initial = emptyList())
     var period by remember { mutableStateOf(BudgetPeriod.THIS_MONTH) }
+    var txFilter by remember { mutableStateOf(TxFilter.ALL) }
     var periodMenuOpen by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
+    var showCategories by remember { mutableStateOf(false) }
 
     var monthlyLimit by remember { mutableDoubleStateOf(prefs.getMonthlyLimit()) }
     var currency by remember { mutableStateOf(prefs.getCurrency()) }
+    var linkedSenders by remember { mutableStateOf(prefs.getLinkedSenders()) }
+    var smsPermVersion by remember { mutableIntStateOf(0) }
 
     var showAddSheet by remember { mutableStateOf(initialOpenAdd) }
     var editingTx by remember { mutableStateOf<BudgetTransactionEntity?>(null) }
@@ -158,7 +186,15 @@ private fun BudgetingScreen(
 
     val smsPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> }
+    ) { grants ->
+        smsPermVersion++
+        val granted = grants[Manifest.permission.READ_SMS] == true || BankSmsParser.hasReadSmsPermission(ctx)
+        Toast.makeText(
+            ctx,
+            if (granted) "SMS permission granted · Scanning inbox" else "SMS permission denied",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     val periodTx = remember(allTx, period) {
         when (period) {
@@ -174,10 +210,27 @@ private fun BudgetingScreen(
         }
     }
 
+    val visibleTx = remember(periodTx, txFilter) {
+        when (txFilter) {
+            TxFilter.ALL -> periodTx
+            TxFilter.MONEY_IN -> periodTx.filter { it.isIncome }
+            TxFilter.MONEY_OUT -> periodTx.filter { !it.isIncome }
+            TxFilter.BANK_SMS -> periodTx.filter { it.source == "Bank SMS" }
+        }
+    }
+
     val moneyIn = remember(periodTx) { periodTx.filter { it.isIncome }.sumOf { it.amount } }
     val moneyOut = remember(periodTx) { periodTx.filter { !it.isIncome }.sumOf { it.amount } }
     val netFlow = moneyIn - moneyOut
     val spentRatio = if (monthlyLimit > 0) (moneyOut / monthlyLimit) else 0.0
+    val leftAmount = (monthlyLimit - moneyOut).coerceAtLeast(0.0)
+    val categoryBreakdown = remember(periodTx) {
+        periodTx.filter { !it.isIncome }
+            .groupBy { it.category }
+            .mapValues { (_, list) -> list.sumOf { it.amount } }
+            .entries
+            .sortedByDescending { it.value }
+    }
 
     Scaffold(
         containerColor = BgObsidian,
@@ -204,6 +257,26 @@ private fun BudgetingScreen(
                     letterSpacing = 0.8.sp,
                     modifier = Modifier.weight(1f)
                 )
+                if (linkedSenders.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            if (!BankSmsParser.hasReadSmsPermission(ctx)) {
+                                smsPermLauncher.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                            } else {
+                                scope.launch(Dispatchers.IO) {
+                                    val n = BankSmsParser.importRecentFromSenders(ctx, linkedSenders, currency)
+                                    FsBudgetWidget().updateAll(ctx)
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(ctx, "Synced $n Bank SMS transaction(s)", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Sync SMS", tint = TextSub)
+                    }
+                }
                 Box {
                     IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = TextMain)
@@ -215,17 +288,15 @@ private fun BudgetingScreen(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Set monthly budget limit", color = TextMain) },
-                            onClick = {
-                                overflowOpen = false
-                                showBudgetLimitDialog = true
-                            }
+                            onClick = { overflowOpen = false; showBudgetLimitDialog = true }
                         )
                         DropdownMenuItem(
                             text = { Text("Link bank SMS alerts", color = TextMain) },
-                            onClick = {
-                                overflowOpen = false
-                                showBankSmsSheet = true
-                            }
+                            onClick = { overflowOpen = false; showBankSmsSheet = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (showCategories) "Hide category breakdown" else "Show category breakdown", color = TextMain) },
+                            onClick = { overflowOpen = false; showCategories = !showCategories }
                         )
                         DropdownMenuItem(
                             text = { Text("Clear all transactions", color = DangerRed) },
@@ -297,7 +368,10 @@ private fun BudgetingScreen(
             if (spentRatio >= 0.75) {
                 item {
                     val over = spentRatio >= 1.0
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { showBudgetLimitDialog = true }
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = null,
@@ -306,7 +380,7 @@ private fun BudgetingScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (over) "Over monthly budget limit (${(spentRatio * 100).toInt()}%)" else "Near budget limit",
+                            text = if (over) "Over monthly budget limit (${(spentRatio * 100).toInt()}%)" else "Near budget limit (${(spentRatio * 100).toInt()}%)",
                             color = if (over) DangerRed else TextMain,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
@@ -315,7 +389,7 @@ private fun BudgetingScreen(
                 }
             }
 
-            // Hero Net Cash Flow Card
+            // Hero Net Cash Flow + Monthly Budget Progress Card
             item {
                 Column(
                     modifier = Modifier
@@ -358,6 +432,36 @@ private fun BudgetingScreen(
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = CardBorder, thickness = 1.dp)
+                    Spacer(Modifier.height(12.dp))
+
+                    // Interactive Monthly Budget Progress Strip (tap to edit limit)
+                    Column(modifier = Modifier.fillMaxWidth().clickable { showBudgetLimitDialog = true }) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Budget: ${formatAmount(leftAmount, currency)} left",
+                                color = TextMain,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${(spentRatio.coerceIn(0.0, 9.99) * 100).toInt()}% of ${formatAmount(monthlyLimit, currency)}",
+                                color = TextSub,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { spentRatio.toFloat().coerceIn(0f, 1f) },
+                            color = if (spentRatio >= 1.0) DangerRed else Color.White,
+                            trackColor = CardElevated,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier.fillMaxWidth().height(7.dp)
+                        )
+                    }
                 }
             }
 
@@ -387,7 +491,7 @@ private fun BudgetingScreen(
                     OutlinedButton(
                         onClick = { showBankSmsSheet = true },
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                        border = BorderStroke(1.dp, if (linkedSenders.isNotEmpty()) OkGreen.copy(alpha = 0.6f) else CardBorder),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = CardSurface,
                             contentColor = TextMain
@@ -397,23 +501,94 @@ private fun BudgetingScreen(
                     ) {
                         Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Bank SMS", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = if (linkedSenders.isNotEmpty()) "Bank SMS (${linkedSenders.size})" else "Bank SMS",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }
 
-            // Recent transactions header
-            item {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Recent transactions",
-                    color = TextMain,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            // Optional Category Breakdown Card
+            if (showCategories && categoryBreakdown.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CardSurface)
+                            .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Spending by category", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        categoryBreakdown.take(5).forEach { (cat, amt) ->
+                            val frac = if (moneyOut > 0) (amt / moneyOut).toFloat().coerceIn(0f, 1f) else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Text(cat, color = TextMain, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                    Text(formatAmount(amt, currency), color = TextSub, fontSize = 12.sp)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    color = BrandOrange,
+                                    trackColor = CardElevated,
+                                    strokeCap = StrokeCap.Round,
+                                    modifier = Modifier.fillMaxWidth().height(5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            if (periodTx.isEmpty()) {
+            // Recent transactions header + Filter chips
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent transactions",
+                        color = TextMain,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = if (showCategories) "Hide chart" else "Categories",
+                        color = TextSub,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { showCategories = !showCategories }
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(TxFilter.entries) { f ->
+                        val sel = txFilter == f
+                        FilterChip(
+                            selected = sel,
+                            onClick = { txFilter = f },
+                            label = { Text(f.label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = CardSurface,
+                                labelColor = TextSub,
+                                selectedContainerColor = Color.White,
+                                selectedLabelColor = Color.Black
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = sel,
+                                borderColor = CardBorder,
+                                selectedBorderColor = Color.White
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (visibleTx.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier
@@ -425,14 +600,14 @@ private fun BudgetingScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No transactions yet. Tap + Add transaction or link Bank SMS.",
+                            text = "No transactions in this view. Tap + Add transaction or link Bank SMS.",
                             color = TextSub,
                             fontSize = 13.sp
                         )
                     }
                 }
             } else {
-                items(periodTx, key = { it.id }) { tx ->
+                items(visibleTx, key = { it.id }) { tx ->
                     TransactionRowCard(
                         tx = tx,
                         onClick = {
@@ -458,14 +633,20 @@ private fun BudgetingScreen(
                     scope.launch(Dispatchers.IO) {
                         dao.upsert(item)
                         FsBudgetWidget().updateAll(ctx)
-                        withContext(Dispatchers.Main) { showAddSheet = false }
+                        withContext(Dispatchers.Main) {
+                            showAddSheet = false
+                            Toast.makeText(ctx, "Saved ${item.title}", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 onDelete = { item ->
                     scope.launch(Dispatchers.IO) {
                         dao.deleteById(item.id)
                         FsBudgetWidget().updateAll(ctx)
-                        withContext(Dispatchers.Main) { showAddSheet = false }
+                        withContext(Dispatchers.Main) {
+                            showAddSheet = false
+                            Toast.makeText(ctx, "Deleted", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             )
@@ -480,21 +661,33 @@ private fun BudgetingScreen(
         ) {
             LinkBankAlertsSheet(
                 defaultCurrency = currency,
+                linkedSenders = linkedSenders,
+                smsPermVersion = smsPermVersion,
                 onRequestSmsPerms = {
                     smsPermLauncher.launch(
                         arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
                     )
                 },
+                onUnlinkSender = { sender ->
+                    prefs.removeLinkedSender(sender)
+                    linkedSenders = prefs.getLinkedSenders()
+                },
                 onLinkSender = { sender ->
-                    prefs.addLinkedSender(sender)
+                    val clean = sender.trim().uppercase(Locale.US)
+                    if (clean.isEmpty()) {
+                        Toast.makeText(ctx, "Select or type a bank sender first", Toast.LENGTH_SHORT).show()
+                        return@LinkBankAlertsSheet
+                    }
+                    prefs.addLinkedSender(clean)
+                    linkedSenders = prefs.getLinkedSenders()
                     scope.launch(Dispatchers.IO) {
-                        val count = BankSmsParser.importThisMonthFromSender(ctx, sender, currency)
+                        val count = BankSmsParser.importRecentFromSenders(ctx, setOf(clean), currency, 60)
                         FsBudgetWidget().updateAll(ctx)
                         withContext(Dispatchers.Main) {
                             showBankSmsSheet = false
                             Toast.makeText(
                                 ctx,
-                                if (count > 0) "Linked $sender · Imported $count transaction(s)" else "Linked $sender for live SMS alerts",
+                                if (count > 0) "Linked $clean · Imported $count transaction(s)" else "Linked $clean for live Bank SMS alerts",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -530,7 +723,7 @@ private fun BudgetingScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val v = limitText.toDoubleOrNull() ?: monthlyLimit
+                    val v = limitText.replace(",", "").toDoubleOrNull() ?: monthlyLimit
                     prefs.setMonthlyLimit(v)
                     prefs.setCurrency(curText)
                     monthlyLimit = prefs.getMonthlyLimit()
@@ -548,6 +741,7 @@ private fun BudgetingScreen(
 
 @Composable
 private fun TransactionRowCard(tx: BudgetTransactionEntity, onClick: () -> Unit) {
+    val df = remember { SimpleDateFormat("MMM d", Locale.US) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -583,7 +777,7 @@ private fun TransactionRowCard(tx: BudgetTransactionEntity, onClick: () -> Unit)
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = tx.source,
+                text = "${tx.source} · ${df.format(Date(tx.timestampMillis))}",
                 color = TextSub,
                 fontSize = 12.sp
             )
@@ -601,21 +795,26 @@ private fun TransactionRowCard(tx: BudgetTransactionEntity, onClick: () -> Unit)
 @Composable
 private fun LinkBankAlertsSheet(
     defaultCurrency: String,
+    linkedSenders: Set<String>,
+    smsPermVersion: Int,
     onRequestSmsPerms: () -> Unit,
+    onUnlinkSender: (String) -> Unit,
     onLinkSender: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    val candidates = remember { BankSmsParser.listCandidateSenders(ctx) }
-    var selectedSender by remember { mutableStateOf(candidates.firstOrNull() ?: "MYBANK") }
+    val hasPerm = remember(smsPermVersion) { BankSmsParser.hasReadSmsPermission(ctx) }
+    val candidates = remember(smsPermVersion) { BankSmsParser.listCandidateSenders(ctx) }
+    var selectedSender by remember(candidates) { mutableStateOf(candidates.firstOrNull() ?: "MYBANK") }
     var menuOpen by remember { mutableStateOf(false) }
 
-    val previewTx = remember(selectedSender, defaultCurrency) {
+    val (previewTx, isRealMatch) = remember(selectedSender, defaultCurrency, smsPermVersion) {
         BankSmsParser.previewLatestFromSender(ctx, selectedSender, defaultCurrency)
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -627,8 +826,19 @@ private fun LinkBankAlertsSheet(
             fontWeight = FontWeight.Bold
         )
 
+        if (!hasPerm) {
+            OutlinedButton(
+                onClick = onRequestSmsPerms,
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, BrandOrange),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Allow SMS Access to Detect Bank Senders", color = BrandOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Bank sender", color = TextSub, fontSize = 13.sp)
+            Text("Bank sender (pick detected or type custom)", color = TextSub, fontSize = 12.sp)
             Box {
                 Row(
                     modifier = Modifier
@@ -637,7 +847,7 @@ private fun LinkBankAlertsSheet(
                         .background(CardElevated)
                         .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
                         .clickable { menuOpen = true }
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -662,10 +872,22 @@ private fun LinkBankAlertsSheet(
                     }
                 }
             }
+            OutlinedTextField(
+                value = selectedSender,
+                onValueChange = { selectedSender = it.uppercase(Locale.US) },
+                label = { Text("Custom sender ID (e.g. QNB, CBQ, BDO)") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.White, unfocusedBorderColor = CardBorder),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Preview", color = TextSub, fontSize = 13.sp)
+            Text(
+                text = if (isRealMatch) "Preview (Live inbox match)" else "Preview (Sample)",
+                color = if (isRealMatch) OkGreen else TextSub,
+                fontSize = 12.sp
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -707,13 +929,30 @@ private fun LinkBankAlertsSheet(
             }
         }
 
-        if (!BankSmsParser.hasReadSmsPermission(ctx)) {
-            OutlinedButton(
-                onClick = onRequestSmsPerms,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("Grant SMS Permission to Scan Inbox", color = TextMain, fontSize = 12.sp)
+        if (linkedSenders.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Linked senders", color = TextSub, fontSize = 12.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(linkedSenders.toList()) { s ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CardElevated)
+                                .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(s, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Unlink",
+                                tint = TextSub,
+                                modifier = Modifier.size(14.dp).clickable { onUnlinkSender(s) }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -735,17 +974,21 @@ private fun AddTransactionSheet(
     onSave: (BudgetTransactionEntity) -> Unit,
     onDelete: (BudgetTransactionEntity) -> Unit
 ) {
+    val ctx = LocalContext.current
     var isIncome by remember { mutableStateOf(existing?.isIncome ?: false) }
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var amountText by remember {
         mutableStateOf(existing?.let { String.format(Locale.US, "%.2f", it.amount) } ?: "")
     }
     var category by remember { mutableStateOf(existing?.category ?: "Groceries") }
+    var txDateMillis by remember { mutableLongStateOf(existing?.timestampMillis ?: System.currentTimeMillis()) }
     val categories = listOf("Groceries", "Fuel", "Card", "Dining", "Bills", "Salary", "Transfer", "General")
+    val df = remember { SimpleDateFormat("EEE, MMM d yyyy", Locale.US) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .padding(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -797,6 +1040,27 @@ private fun AddTransactionSheet(
             modifier = Modifier.fillMaxWidth()
         )
 
+        OutlinedButton(
+            onClick = {
+                val c = Calendar.getInstance().apply { timeInMillis = txDateMillis }
+                DatePickerDialog(
+                    ctx,
+                    { _, y, m, d ->
+                        c.set(y, m, d)
+                        txDateMillis = c.timeInMillis
+                    },
+                    c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)
+                ).show()
+            },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, CardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(15.dp), tint = TextSub)
+            Spacer(Modifier.width(8.dp))
+            Text("Date: ${df.format(Date(txDateMillis))}", color = TextMain, fontSize = 13.sp)
+        }
+
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(categories) { cat ->
                 FilterChip(
@@ -813,7 +1077,10 @@ private fun AddTransactionSheet(
         Button(
             onClick = {
                 val amt = amountText.replace(",", "").toDoubleOrNull() ?: 0.0
-                if (amt <= 0.0) return@Button
+                if (amt <= 0.0) {
+                    Toast.makeText(ctx, "Enter an amount greater than 0", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
                 onSave(
                     BudgetTransactionEntity(
                         id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -824,7 +1091,7 @@ private fun AddTransactionSheet(
                         currency = existing?.currency ?: defaultCurrency,
                         source = existing?.source ?: "Manual",
                         sender = existing?.sender,
-                        timestampMillis = existing?.timestampMillis ?: System.currentTimeMillis()
+                        timestampMillis = txDateMillis
                     )
                 )
             },

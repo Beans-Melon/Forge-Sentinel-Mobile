@@ -206,6 +206,31 @@ public class MainActivity extends Activity {
     };
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleWidgetDeepLink(intent);
+    }
+
+    private void handleWidgetDeepLink(Intent intent) {
+        if (intent == null) return;
+        if (intent.getBooleanExtra(EXTRA_OPEN_NOTEBOOK_COMPOSER, false)) {
+            intent.removeExtra(EXTRA_OPEN_NOTEBOOK_COMPOSER);
+            Intent nb = new Intent(this, com.codelinecore.forgesentinel.notebook.FsNotebookActivity.class);
+            nb.putExtra(com.codelinecore.forgesentinel.notebook.FsNotebookActivity.EXTRA_OPEN_COMPOSER, true);
+            startActivity(nb);
+        } else if (intent.getBooleanExtra(EXTRA_OPEN_BUDGET, false)
+                || intent.getBooleanExtra(EXTRA_OPEN_BUDGET_ADD, false)) {
+            boolean openAdd = intent.getBooleanExtra(EXTRA_OPEN_BUDGET_ADD, false);
+            intent.removeExtra(EXTRA_OPEN_BUDGET);
+            intent.removeExtra(EXTRA_OPEN_BUDGET_ADD);
+            Intent bi = new Intent(this, com.codelinecore.forgesentinel.budget.BudgetingActivity.class);
+            bi.putExtra(com.codelinecore.forgesentinel.budget.BudgetingActivity.EXTRA_OPEN_ADD, openAdd);
+            startActivity(bi);
+        }
+    }
+
+    @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try {
@@ -216,17 +241,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
-        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_OPEN_NOTEBOOK_COMPOSER, false)) {
-            Intent nb = new Intent(this, com.codelinecore.forgesentinel.notebook.FsNotebookActivity.class);
-            nb.putExtra(com.codelinecore.forgesentinel.notebook.FsNotebookActivity.EXTRA_OPEN_COMPOSER, true);
-            startActivity(nb);
-        } else if (getIntent() != null && (getIntent().getBooleanExtra(EXTRA_OPEN_BUDGET, false)
-                || getIntent().getBooleanExtra(EXTRA_OPEN_BUDGET_ADD, false))) {
-            Intent bi = new Intent(this, com.codelinecore.forgesentinel.budget.BudgetingActivity.class);
-            bi.putExtra(com.codelinecore.forgesentinel.budget.BudgetingActivity.EXTRA_OPEN_ADD,
-                    getIntent().getBooleanExtra(EXTRA_OPEN_BUDGET_ADD, false));
-            startActivity(bi);
-        }
+        handleWidgetDeepLink(getIntent());
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
