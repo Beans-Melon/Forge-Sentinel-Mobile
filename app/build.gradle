@@ -2,7 +2,15 @@ plugins { id 'com.android.application' }
 android {
  namespace 'com.codelinecore.forgesentinel'
  compileSdk 35
- defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 54; versionName '0.54' }
+ defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 55; versionName '0.55' }
+ signingConfigs {
+  debug {
+   storeFile file('debug-ota.keystore')
+   storePassword 'android'
+   keyAlias 'androiddebugkey'
+   keyPassword 'android'
+  }
+ }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  sourceSets.test.java.srcDir(rootProject.file("tests"))
  buildFeatures { buildConfig true }
