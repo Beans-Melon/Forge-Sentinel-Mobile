@@ -1,34 +1,35 @@
-package com.codelinecore.forgesentinel.crewroster
+package com.codelinecore.forgesentinel.fscalendar.data.local
 
 import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 
 @Database(
     entities = [
-        RosterEntryEntity::class,
+        FsEventEntity::class,
         EventAttachmentEntity::class,
         ChecklistItemEntity::class,
-        HouseholdConfigEntity::class
+        CalendarSettingsEntity::class
     ],
     version = 1,
     exportSchema = false
 )
-abstract class CrewRosterDatabase : RoomDatabase() {
-    abstract fun dao(): CrewRosterDao
-    fun crewRosterDao(): CrewRosterDao = dao()
+@TypeConverters(FsCalendarConverters::class)
+abstract class FsCalendarDatabase : RoomDatabase() {
+    abstract fun dao(): FsCalendarDao
 
     companion object {
         @Volatile
-        private var INSTANCE: CrewRosterDatabase? = null
+        private var INSTANCE: FsCalendarDatabase? = null
 
-        fun getInstance(context: Context): CrewRosterDatabase {
+        fun getInstance(context: Context): FsCalendarDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
-                    CrewRosterDatabase::class.java,
-                    "fs_crew_roster.db"
+                    FsCalendarDatabase::class.java,
+                    "fs_calendar_v2.db"
                 ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }

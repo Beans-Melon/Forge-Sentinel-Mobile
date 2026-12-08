@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
             startActivity(bi);
         } else if (intent.getBooleanExtra(EXTRA_OPEN_FS_CALENDAR, false)) {
             intent.removeExtra(EXTRA_OPEN_FS_CALENDAR);
-            startActivity(new Intent(this, com.codelinecore.forgesentinel.crewroster.FsCalendarActivity.class));
+            startActivity(new Intent(this, com.codelinecore.forgesentinel.fscalendar.ui.calendar.FsCalendarActivity.class));
         }
     }
 
@@ -423,7 +423,7 @@ public class MainActivity extends Activity {
 
         UiTheme.add(this, pane, UiTheme.row2(this, batteryTile, thermalTile), 10);
 
-        // Strategic Command Dock: Tier-1 Boost CTA + Roll-to-Side Module Rail
+        // Strategic Command Dock: Tier-1 Boost CTA
         LinearLayout suiteCard = UiTheme.card(this);
         LinearLayout suiteHdr = UiTheme.horizontal(this);
         suiteHdr.addView(UiTheme.text(this, "FORGE SENTINEL SUITE", 11, UiTheme.TEXT_MUTED, true),
@@ -432,24 +432,7 @@ public class MainActivity extends Activity {
         UiTheme.add(this, suiteCard, suiteHdr, 6);
 
         UiTheme.add(this, suiteCard,
-                UiTheme.primaryButton(this, "Boost: Clear Background Apps & Notifs", () -> clearBackgroundAndNotifications(true, true)), 6);
-        UiTheme.add(this, suiteCard, UiTheme.horizontalRail(this,
-                UiTheme.miniPill(this, "FS Browser", () -> startActivity(new Intent(this, BrowserActivity.class))),
-                UiTheme.miniPill(this, "Downloads", () -> startActivity(new Intent(this, DownloadManagerActivity.class))),
-                UiTheme.miniPill(this, "FS Media", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
-                UiTheme.miniPill(this, "FS Scanner", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
-                UiTheme.miniPill(this, "File Manager", this::openFileManagerDialog),
-                UiTheme.miniPill(this, "App Locker", () -> startActivity(new Intent(this, AppLockActivity.class))),
-                UiTheme.miniPill(this, "FS Vault", () -> startActivity(new Intent(this, PasswordManagerActivity.class))),
-                UiTheme.miniPill(this, "Holy Bible", () -> startActivity(new Intent(this, HolyBibleActivity.class))),
-                UiTheme.miniPill(this, "Metals Calc", () -> startActivity(new Intent(this, MetalsValuationActivity.class))),
-                UiTheme.miniPill(this, "Installments", () -> startActivity(new Intent(this, InstallmentCalculatorActivity.class))),
-                UiTheme.miniPill(this, "FS Uninstaller", () -> startActivity(new Intent(this, UninstallerActivity.class))),
-                UiTheme.miniPill(this, "FS Notebook", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.notebook.FsNotebookActivity.class))),
-                UiTheme.miniPill(this, "FS Calendar", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.crewroster.FsCalendarActivity.class))),
-                UiTheme.miniPill(this, "Budgeting", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.budget.BudgetingActivity.class))),
-                UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE)),
-                UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY))), 0);
+                UiTheme.primaryButton(this, "Boost: Clear Background Apps & Notifs", () -> clearBackgroundAndNotifications(true, true)), 0);
         UiTheme.add(this, pane, suiteCard, 8);
 
         // Collapsible Up/Down Drawer: App Updates
@@ -703,16 +686,77 @@ public class MainActivity extends Activity {
         toolsHdr.addView(UiTheme.miniPill(this, "What’s New?", () -> ReleaseNotes.showHistory(this)));
         UiTheme.add(this, pane, toolsHdr, 8);
 
-        LinearLayout launchCard = UiTheme.card(this);
-        UiTheme.add(this, launchCard, UiTheme.text(this, "QUICK LAUNCH & CONVERTERS (ROLL →)", 11, UiTheme.TEXT_MUTED, true), 6);
-        UiTheme.add(this, launchCard, UiTheme.horizontalRail(this,
-                UiTheme.primaryButton(this, "File Manager", this::openFileManagerDialog),
-                UiTheme.miniPill(this, "FS Media", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
+        // Category 1: Productivity & Daily
+        LinearLayout prodCard = UiTheme.card(this);
+        LinearLayout prodHdr = UiTheme.horizontal(this);
+        prodHdr.addView(UiTheme.text(this, "PRODUCTIVITY & DAILY", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        prodHdr.addView(UiTheme.badge(this, "DAILY", UiTheme.ORANGE));
+        UiTheme.add(this, prodCard, prodHdr, 8);
+        UiTheme.add(this, prodCard, UiTheme.row2(this,
+                UiTheme.miniPill(this, "FS Calendar", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.fscalendar.ui.calendar.FsCalendarActivity.class))),
+                UiTheme.miniPill(this, "FS Notebook", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.notebook.FsNotebookActivity.class)))), 6);
+        UiTheme.add(this, prodCard, UiTheme.row2(this,
                 UiTheme.miniPill(this, "FS Scanner", () -> startActivity(new Intent(this, DocumentScannerActivity.class))),
+                UiTheme.miniPill(this, "Holy Bible", () -> startActivity(new Intent(this, HolyBibleActivity.class)))), 0);
+        UiTheme.add(this, pane, prodCard, 8);
+
+        // Category 2: Finance & Calculators
+        LinearLayout finCard = UiTheme.card(this);
+        LinearLayout finHdr = UiTheme.horizontal(this);
+        finHdr.addView(UiTheme.text(this, "FINANCE & CALCULATORS", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        finHdr.addView(UiTheme.badge(this, "FINANCE", UiTheme.GREEN));
+        UiTheme.add(this, finCard, finHdr, 8);
+        UiTheme.add(this, finCard, UiTheme.row3(this,
+                UiTheme.miniPill(this, "Budgeting", () -> startActivity(new Intent(this, com.codelinecore.forgesentinel.budget.BudgetingActivity.class))),
+                UiTheme.miniPill(this, "Metals Calc", () -> startActivity(new Intent(this, MetalsValuationActivity.class))),
+                UiTheme.miniPill(this, "Installments", () -> startActivity(new Intent(this, InstallmentCalculatorActivity.class)))), 0);
+        UiTheme.add(this, pane, finCard, 8);
+
+        // Category 3: Web, Media & Files
+        LinearLayout mediaCard = UiTheme.card(this);
+        LinearLayout mediaHdr = UiTheme.horizontal(this);
+        mediaHdr.addView(UiTheme.text(this, "WEB, MEDIA & FILES", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        mediaHdr.addView(UiTheme.badge(this, "MEDIA", UiTheme.ORANGE));
+        UiTheme.add(this, mediaCard, mediaHdr, 8);
+        UiTheme.add(this, mediaCard, UiTheme.row2(this,
+                UiTheme.miniPill(this, "FS Browser", () -> startActivity(new Intent(this, BrowserActivity.class))),
+                UiTheme.miniPill(this, "Downloads", () -> startActivity(new Intent(this, DownloadManagerActivity.class)))), 6);
+        UiTheme.add(this, mediaCard, UiTheme.row2(this,
+                UiTheme.miniPill(this, "FS Media", () -> startActivity(new Intent(this, MediaPlayerActivity.class))),
+                UiTheme.miniPill(this, "File Manager", this::openFileManagerDialog)), 0);
+        UiTheme.add(this, pane, mediaCard, 8);
+
+        // Category 4: Privacy, Security & System
+        LinearLayout secSysCard = UiTheme.card(this);
+        LinearLayout secSysHdr = UiTheme.horizontal(this);
+        secSysHdr.addView(UiTheme.text(this, "PRIVACY, SECURITY & SYSTEM", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        secSysHdr.addView(UiTheme.badge(this, "SYSTEM", UiTheme.AMBER));
+        UiTheme.add(this, secSysCard, secSysHdr, 8);
+        UiTheme.add(this, secSysCard, UiTheme.row3(this,
+                UiTheme.miniPill(this, "App Locker", () -> startActivity(new Intent(this, AppLockActivity.class))),
+                UiTheme.miniPill(this, "FS Vault", () -> startActivity(new Intent(this, PasswordManagerActivity.class))),
+                UiTheme.miniPill(this, "FS Uninstaller", () -> startActivity(new Intent(this, UninstallerActivity.class)))), 6);
+        UiTheme.add(this, secSysCard, UiTheme.row2(this,
+                UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY)),
+                UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE))), 0);
+        UiTheme.add(this, pane, secSysCard, 8);
+
+        // Category 5: Utilities & Converters
+        LinearLayout utilCard = UiTheme.card(this);
+        LinearLayout utilHdr = UiTheme.horizontal(this);
+        utilHdr.addView(UiTheme.text(this, "UTILITIES & CONVERTERS", 11, UiTheme.TEXT_MUTED, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        utilHdr.addView(UiTheme.badge(this, "UTILS", UiTheme.TEXT_MUTED));
+        UiTheme.add(this, utilCard, utilHdr, 8);
+        UiTheme.add(this, utilCard, UiTheme.row3(this,
                 UiTheme.miniPill(this, "Images → PDF", this::startImagesToPdf),
                 UiTheme.miniPill(this, "SHA-256", this::pickFileToHash),
                 UiTheme.miniPill(this, "APK Export", this::openApkExtractorDialog)), 0);
-        UiTheme.add(this, pane, launchCard, 8);
+        UiTheme.add(this, pane, utilCard, 8);
 
         LinearLayout netBody = UiTheme.collapsibleCard(
                 this, pane, "NETWORK & CONNECTIVITY INSPECTOR", "NET", UiTheme.ORANGE, false, 8);

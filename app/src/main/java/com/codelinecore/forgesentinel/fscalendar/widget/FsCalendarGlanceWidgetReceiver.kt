@@ -1,4 +1,4 @@
-package com.codelinecore.forgesentinel.crewroster
+package com.codelinecore.forgesentinel.fscalendar.widget
 
 import android.content.Context
 import androidx.glance.appwidget.GlanceAppWidget
@@ -9,6 +9,6 @@ class FsCalendarGlanceWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        WidgetRefreshWorker.schedulePeriodic(context)
+        FsCalendarSyncWorker.schedulePeriodic(context)
     }
 }

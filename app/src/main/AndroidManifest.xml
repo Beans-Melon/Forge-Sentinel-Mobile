@@ -114,9 +114,16 @@
             android:exported="false" />
 
         <activity
-            android:name=".crewroster.FsCalendarActivity"
-            android:exported="false"
-            android:label="FS CALENDAR" />
+            android:name=".fscalendar.ui.calendar.FsCalendarActivity"
+            android:exported="true"
+            android:label="FS Calendar"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".SentinelService"
@@ -245,9 +252,9 @@
         </receiver>
 
         <receiver
-            android:name=".crewroster.FsCalendarGlanceWidgetReceiver"
+            android:name=".fscalendar.widget.FsCalendarGlanceWidgetReceiver"
             android:exported="true"
-            android:label="FS CALENDAR">
+            android:label="FS Calendar">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
