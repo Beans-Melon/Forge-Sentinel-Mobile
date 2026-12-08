@@ -16,6 +16,10 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(68, "0.68", List.of(
+                    new Change("Added", "True 1-click Silent Batch Uninstall in FS Uninstaller powered by dedicated ShizukuManager — removed the intermediate confirmation dialog completely."),
+                    new Change("Added", "Live Shizuku status pill (Active / Permission Needed / Not Running) with 1-tap authorization, inline real-time batch progress bar, live list updates, and a single expandable completion notification.")
+            )),
             new Release(67, "0.67", List.of(
                     new Change("Improved", "Full Forge Sentinel Brand UI Overhaul across the entire app and widgets — Void Obsidian (#0B0D10), Carbon Slate (#14181F), Graphite Steel (#1E242E), Hairline Alloy (#2A313D), Titanium White (#F5F7FA), Brushed Silver (#94A3B8), and Forge Orange (#FF6200) with refined 16dp cards and elevated 4-tier button hierarchy."),
                     new Change("Added", "FS Budgeting & FS Notebook widget instant Quick-Add overlays — tap + Add or + Note right from your home screen to save transactions or pinned notes directly over your wallpaper without opening the main app."),
