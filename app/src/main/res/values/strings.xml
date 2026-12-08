@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_notebook_label">FS Notebook — Notes &amp; Reminders</string>
+    <string name="widget_notebook_desc">Pinned notes, upcoming reminders, armed email triggers, and quick + Note button.</string>
+
+    <string name="widget_budget_label">FS Budgeting — Monthly Spending</string>
+    <string name="widget_budget_desc">Track monthly spending vs. remaining budget with a quick + Add transaction button.</string>
+
+    <string name="widget_calendar_label">FS Calendar — Schedule &amp; Flights</string>
+    <string name="widget_calendar_desc">Today\'s timeline, next event countdown, and live flight or household status.</string>
+</resources>

@@ -9,12 +9,16 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.LinearProgressIndicator
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Column
@@ -52,6 +56,11 @@ class FsBudgetWidget : GlanceAppWidget() {
         val left = (limit - spent).coerceAtLeast(0.0)
         val progress = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
         val pctInt = (progress * 100f).toInt()
+        val isHidden = prefs.isWidgetBalanceHidden()
+        val spentText = if (isHidden) "$currency XXXXX.XX" else String.format(Locale.US, "%s %,.2f", currency, spent)
+        val leftText = if (isHidden) "$currency XXXXX.XX" else String.format(Locale.US, "%s %,.2f", currency, left)
+        val pctText = if (isHidden) "••%" else "$pctInt%"
+        val barProgress = if (isHidden) 0f else progress
 
         val openBudgetIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -100,12 +109,13 @@ class FsBudgetWidget : GlanceAppWidget() {
                         modifier = GlanceModifier.defaultWeight()
                     )
                     Text(
-                        text = "This month",
-                        style = TextStyle(color = ColorProvider(WidgetText), fontSize = 10.sp),
+                        text = if (isHidden) "🔒 Reveal" else "🔓 Hide",
+                        style = TextStyle(color = ColorProvider(WidgetText), fontSize = 10.sp, fontWeight = FontWeight.Bold),
                         modifier = GlanceModifier
                             .background(WidgetChipBg)
                             .cornerRadius(8.dp)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable(actionRunCallback<ToggleBudgetBalanceAction>())
                     )
                 }
 
@@ -118,7 +128,7 @@ class FsBudgetWidget : GlanceAppWidget() {
                 ) {
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         Text(
-                            text = String.format(Locale.US, "%s %,.2f", currency, spent),
+                            text = spentText,
                             style = TextStyle(
                                 color = ColorProvider(WidgetText),
                                 fontSize = 16.sp,
@@ -132,7 +142,7 @@ class FsBudgetWidget : GlanceAppWidget() {
                     }
                     Column(modifier = GlanceModifier.defaultWeight()) {
                         Text(
-                            text = String.format(Locale.US, "%s %,.2f", currency, left),
+                            text = leftText,
                             style = TextStyle(
                                 color = ColorProvider(WidgetText),
                                 fontSize = 16.sp,
@@ -154,14 +164,14 @@ class FsBudgetWidget : GlanceAppWidget() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LinearProgressIndicator(
-                        progress = progress,
+                        progress = barProgress,
                         color = ColorProvider(Color.White),
                         backgroundColor = ColorProvider(WidgetTrack),
                         modifier = GlanceModifier.defaultWeight().height(8.dp)
                     )
                     Spacer(GlanceModifier.width(8.dp))
                     Text(
-                        text = "$pctInt%",
+                        text = pctText,
                         style = TextStyle(color = ColorProvider(WidgetMuted), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     )
                 }
@@ -190,5 +200,12 @@ class FsBudgetWidget : GlanceAppWidget() {
                 }
             }
         }
+    }
+}
+
+class ToggleBudgetBalanceAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        BudgetPreferences(context).toggleWidgetBalanceHidden()
+        FsBudgetWidget().updateAll(context)
     }
 }

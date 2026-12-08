@@ -41,6 +41,20 @@ class BudgetPreferences(context: Context) {
         prefs.edit().putStringSet("linked_senders", next).apply()
     }
 
+    fun isWidgetBalanceHidden(): Boolean {
+        return prefs.getBoolean("widget_balance_hidden", true)
+    }
+
+    fun setWidgetBalanceHidden(hidden: Boolean) {
+        prefs.edit().putBoolean("widget_balance_hidden", hidden).apply()
+    }
+
+    fun toggleWidgetBalanceHidden(): Boolean {
+        val next = !isWidgetBalanceHidden()
+        setWidgetBalanceHidden(next)
+        return next
+    }
+
     companion object {
         fun currentMonthRange(): Pair<Long, Long> {
             val start = Calendar.getInstance().apply {

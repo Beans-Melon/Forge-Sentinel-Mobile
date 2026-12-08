@@ -1,20 +1,29 @@
 package com.codelinecore.forgesentinel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.CountDownTimer;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -22,6 +31,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -39,6 +49,9 @@ public final class FsTubeActivity extends Activity {
     private String lastQuery;
     private List<FsTubeSearch.Video> lastResults;
     private java.util.concurrent.Future<?> pendingSearch;
+    private Button timerButton;
+    private CountDownTimer screentimeTimer;
+    private long remainingTimerMs;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -58,6 +71,11 @@ public final class FsTubeActivity extends Activity {
         heading.setGravity(android.view.Gravity.CENTER);
         toolbar.addView(heading, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        timerButton = UiTheme.compactButton(this, "⏱ Timer", this::showScreentimeTimerDialog);
+        LinearLayout.LayoutParams timerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        timerLp.rightMargin = UiTheme.dp(this, 6);
+        toolbar.addView(timerButton, timerLp);
         toolbar.addView(UiTheme.compactButton(this, "Library", this::showLibrary));
         UiTheme.add(this, root, toolbar, 12);
 
@@ -299,8 +317,174 @@ public final class FsTubeActivity extends Activity {
         if (player != null) player.onResume();
     }
 
+    private void showScreentimeTimerDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        box.setBackgroundColor(UiTheme.CARD);
+        int pad = UiTheme.dp(this, 16);
+        box.setPadding(pad, pad, pad, pad);
+
+        UiTheme.add(this, box, UiTheme.text(this, "SCREENTIME TIMER (AUTO-CLOSE)", 13, UiTheme.ORANGE, true), 4);
+        UiTheme.add(this, box, UiTheme.text(this,
+                "When the timer hits 00:00, FS Tube immediately stops playback and completely closes the app (no background audio).",
+                12, UiTheme.TEXT_MUTED, false), 10);
+
+        if (screentimeTimer != null && remainingTimerMs > 0) {
+            UiTheme.add(this, box, UiTheme.text(this,
+                    "Active countdown: " + formatCountdown(remainingTimerMs),
+                    13, UiTheme.GREEN, true), 8);
+        }
+
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        UiTheme.add(this, box, UiTheme.horizontalRail(this,
+                UiTheme.miniPill(this, "5m", () -> { startScreentimeTimer(5); dismissSafe(holder[0]); }),
+                UiTheme.miniPill(this, "15m", () -> { startScreentimeTimer(15); dismissSafe(holder[0]); }),
+                UiTheme.miniPill(this, "30m", () -> { startScreentimeTimer(30); dismissSafe(holder[0]); }),
+                UiTheme.miniPill(this, "45m", () -> { startScreentimeTimer(45); dismissSafe(holder[0]); }),
+                UiTheme.miniPill(this, "60m", () -> { startScreentimeTimer(60); dismissSafe(holder[0]); })), 10);
+
+        EditText customMinEt = new EditText(this);
+        customMinEt.setHint("Custom minutes (1–240)");
+        customMinEt.setInputType(InputType.TYPE_CLASS_NUMBER);
+        customMinEt.setTextColor(UiTheme.TEXT_PRIMARY);
+        customMinEt.setHintTextColor(UiTheme.TEXT_MUTED);
+        customMinEt.setTextSize(13f);
+        customMinEt.setSingleLine(true);
+        customMinEt.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8));
+        customMinEt.setBackground(UiTheme.outlinedRounded(UiTheme.CARD_ALT, UiTheme.BORDER, 8, this));
+        UiTheme.add(this, box, customMinEt, 10);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setView(box)
+                .setPositiveButton("Start Timer", (d, w) -> {
+                    String raw = customMinEt.getText() != null ? customMinEt.getText().toString().trim() : "";
+                    int mins = 0;
+                    try {
+                        mins = Integer.parseInt(raw);
+                    } catch (NumberFormatException ignored) {}
+                    if (mins < 1 || mins > 240) {
+                        Toast.makeText(this, "Enter 1–240 minutes or tap a preset.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    startScreentimeTimer(mins);
+                })
+                .setNegativeButton("Close", null);
+
+        if (screentimeTimer != null) {
+            builder.setNeutralButton("Turn Off Timer", (d, w) -> cancelScreentimeTimer(true));
+        }
+
+        holder[0] = builder.create();
+        holder[0].show();
+    }
+
+    private void startScreentimeTimer(int minutes) {
+        cancelScreentimeTimer(false);
+        long durationMs = minutes * 60_000L;
+        remainingTimerMs = durationMs;
+        updateTimerButtonUi();
+        Toast.makeText(this, "Screentime timer set for " + minutes + " min", Toast.LENGTH_SHORT).show();
+
+        screentimeTimer = new CountDownTimer(durationMs, 1000L) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                remainingTimerMs = millisUntilFinished;
+                updateTimerButtonUi();
+            }
+
+            @Override
+            public void onFinish() {
+                remainingTimerMs = 0L;
+                screentimeTimer = null;
+                enforceScreentimeShutdown();
+            }
+        }.start();
+    }
+
+    private void cancelScreentimeTimer(boolean notify) {
+        if (screentimeTimer != null) {
+            screentimeTimer.cancel();
+            screentimeTimer = null;
+        }
+        remainingTimerMs = 0L;
+        updateTimerButtonUi();
+        if (notify) {
+            Toast.makeText(this, "Screentime timer turned off", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void updateTimerButtonUi() {
+        if (timerButton == null) return;
+        if (remainingTimerMs <= 0L) {
+            timerButton.setText("⏱ Timer");
+            timerButton.setTextColor(UiTheme.TEXT_PRIMARY);
+            return;
+        }
+        timerButton.setText("⏱ " + formatCountdown(remainingTimerMs));
+        if (remainingTimerMs <= 30_000L) {
+            timerButton.setTextColor(UiTheme.RED);
+        } else if (remainingTimerMs <= 120_000L) {
+            timerButton.setTextColor(UiTheme.AMBER);
+        } else {
+            timerButton.setTextColor(UiTheme.ORANGE);
+        }
+    }
+
+    private void enforceScreentimeShutdown() {
+        // 1. Immediately halt WebView audio/video playback & destroy player
+        if (player != null) {
+            try {
+                player.evaluateJavascript(
+                        "document.querySelectorAll('video,audio').forEach(function(m){m.pause();m.src='';m.load();});",
+                        null);
+            } catch (Exception ignored) {}
+            try {
+                player.stopLoading();
+                player.onPause();
+                player.pauseTimers();
+                player.loadUrl("about:blank");
+                if (player.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) player.getParent()).removeView(player);
+                }
+                player.destroy();
+            } catch (Exception ignored) {}
+            player = null;
+        }
+
+        Toast.makeText(getApplicationContext(),
+                "Screentime finished — closing FS Tube",
+                Toast.LENGTH_LONG).show();
+
+        // 2. Completely close the app & remove from Recents so nothing plays in the background
+        finishAffinity();
+        try {
+            finishAndRemoveTask();
+        } catch (Exception ignored) {}
+
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            Process.killProcess(Process.myPid());
+            System.exit(0);
+        }, 300L);
+    }
+
+    private static String formatCountdown(long millis) {
+        long totalSec = Math.max(0L, (millis + 999L) / 1000L);
+        long hours = totalSec / 3600L;
+        long mins = (totalSec % 3600L) / 60L;
+        long secs = totalSec % 60L;
+        if (hours > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs);
+        }
+        return String.format(Locale.US, "%02d:%02d", mins, secs);
+    }
+
+    private static void dismissSafe(AlertDialog d) {
+        if (d != null && d.isShowing()) d.dismiss();
+    }
+
     @Override
     protected void onDestroy() {
+        cancelScreentimeTimer(false);
         searchExecutor.shutdownNow();
         resetContent();
         super.onDestroy();

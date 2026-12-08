@@ -1,8 +1,12 @@
 package com.codelinecore.forgesentinel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Editable;
@@ -13,12 +17,19 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import com.codelinecore.forgesentinel.budget.BudgetingActivity;
+import com.codelinecore.forgesentinel.budget.InstallmentBudgetBridge;
+
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 
@@ -53,6 +64,10 @@ public class InstallmentCalculatorActivity extends Activity
 
     private boolean feeIsPercent = false;
     private double feeInput = 0.0;
+
+    private double lastComputedEmi = 0.0;
+    private double lastComputedDownAmt = 0.0;
+    private double lastComputedAdminFee = 0.0;
 
     private TextView syncBadgeTv;
     private TextView syncLabelTv;
@@ -171,7 +186,9 @@ public class InstallmentCalculatorActivity extends Activity
 
         UiTheme.add(this, heroCard, UiTheme.text(this, "MONTHLY EQUIVALENTS", 10, UiTheme.TEXT_MUTED, true), 4);
         multiCurrEmiRow = UiTheme.vertical(this);
-        UiTheme.add(this, heroCard, multiCurrEmiRow, 0);
+        UiTheme.add(this, heroCard, multiCurrEmiRow, 10);
+        UiTheme.add(this, heroCard,
+                UiTheme.primaryButton(this, "Register Plan in FS Budgeting →", this::openSendToBudgetDialog), 0);
         UiTheme.add(this, body, heroCard, 8);
 
         // 2. Price & Sync Card
@@ -366,6 +383,10 @@ public class InstallmentCalculatorActivity extends Activity
         double grandTotal = downAmt + (emi * n) + adminFee;
         double markupPct = safePrice > 0.0 ? (totalExtra / safePrice) * 100.0 : 0.0;
 
+        lastComputedEmi = emi;
+        lastComputedDownAmt = downAmt;
+        lastComputedAdminFee = adminFee;
+
         emiHeroTv.setText(String.format(Locale.US, "%s %,.2f / mo", primaryCurrency, emi));
         emiSubTv.setText(String.format(Locale.US,
                 "Financed: %s %,.2f  •  Down: %s %,.2f  •  Interest+Fees: %s %,.2f (+%.2f%%)",
@@ -439,6 +460,101 @@ public class InstallmentCalculatorActivity extends Activity
         tv.setSingleLine(true);
         tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight));
         return tv;
+    }
+
+    private void openSendToBudgetDialog() {
+        if (lastComputedEmi <= 0.0 && lastComputedDownAmt <= 0.0) {
+            Toast.makeText(this, "Enter an item price first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final Calendar chosenStart = Calendar.getInstance();
+        final SimpleDateFormat dateFmt = new SimpleDateFormat("dd MMM yyyy", Locale.US);
+
+        LinearLayout box = UiTheme.vertical(this);
+        box.setBackgroundColor(UiTheme.CARD);
+        int pad = UiTheme.dp(this, 16);
+        box.setPadding(pad, pad, pad, pad);
+
+        UiTheme.add(this, box, UiTheme.text(this, "SEND INSTALLMENT TO BUDGETING", 13, UiTheme.ORANGE, true), 4);
+        UiTheme.add(this, box, UiTheme.text(this,
+                String.format(Locale.US, "Monthly EMI: %s %,.2f × %d month(s)", primaryCurrency, lastComputedEmi, termMonths),
+                12, UiTheme.TEXT_PRIMARY, true), 10);
+
+        EditText titleEt = styledInput("Plan Name", syncedToValuation ? itemLabel : "Installment Plan");
+        titleEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        UiTheme.add(this, box, titleEt, 10);
+
+        TextView dateLabelTv = UiTheme.text(this, "", 12, UiTheme.TEXT_PRIMARY, true);
+        Runnable refreshDateLabel = () -> dateLabelTv.setText(String.format(Locale.US,
+                "Starts: %s (Due every day %d of the month)",
+                dateFmt.format(chosenStart.getTime()),
+                chosenStart.get(Calendar.DAY_OF_MONTH)));
+        refreshDateLabel.run();
+        UiTheme.add(this, box, dateLabelTv, 6);
+
+        Button pickDateBtn = UiTheme.compactButton(this, "Pick Start Day / Month", () -> {
+            new DatePickerDialog(
+                    this,
+                    (view, year, month, dayOfMonth) -> {
+                        chosenStart.set(Calendar.YEAR, year);
+                        chosenStart.set(Calendar.MONTH, month);
+                        chosenStart.set(Calendar.DAY_OF_MONTH, dayOfMonth);
+                        refreshDateLabel.run();
+                    },
+                    chosenStart.get(Calendar.YEAR),
+                    chosenStart.get(Calendar.MONTH),
+                    chosenStart.get(Calendar.DAY_OF_MONTH)
+            ).show();
+        });
+        UiTheme.add(this, box, pickDateBtn, 10);
+
+        CheckBox allMonthsCb = new CheckBox(this);
+        allMonthsCb.setText("Auto-register all " + termMonths + " monthly installments");
+        allMonthsCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        allMonthsCb.setTextSize(12f);
+        allMonthsCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        allMonthsCb.setChecked(true);
+        UiTheme.add(this, box, allMonthsCb, 4);
+
+        CheckBox downCb = new CheckBox(this);
+        double upfront = lastComputedDownAmt + lastComputedAdminFee;
+        downCb.setText(String.format(Locale.US, "Include Down Payment + Fees (%s %,.2f)", primaryCurrency, upfront));
+        downCb.setTextColor(UiTheme.TEXT_MUTED);
+        downCb.setTextSize(12f);
+        downCb.setButtonTintList(ColorStateList.valueOf(UiTheme.ORANGE));
+        downCb.setChecked(upfront > 0.0);
+        downCb.setVisibility(upfront > 0.0 ? View.VISIBLE : View.GONE);
+        UiTheme.add(this, box, downCb, 8);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Register in Budgeting", (d, w) -> {
+                    String label = titleEt.getText() != null ? titleEt.getText().toString().trim() : itemLabel;
+                    InstallmentBudgetBridge.registerInstallmentPlan(
+                            this,
+                            label,
+                            lastComputedEmi,
+                            lastComputedDownAmt,
+                            lastComputedAdminFee,
+                            termMonths,
+                            primaryCurrency,
+                            chosenStart.get(Calendar.YEAR),
+                            chosenStart.get(Calendar.MONTH),
+                            chosenStart.get(Calendar.DAY_OF_MONTH),
+                            downCb.isChecked(),
+                            allMonthsCb.isChecked(),
+                            count -> {
+                                Toast.makeText(this,
+                                        "Registered " + count + " installment entries in FS Budgeting",
+                                        Toast.LENGTH_LONG).show();
+                                startActivity(new Intent(this, BudgetingActivity.class));
+                            }
+                    );
+                })
+                .create();
+        dialog.show();
     }
 
     private EditText styledInput(String hint, String initial) {
