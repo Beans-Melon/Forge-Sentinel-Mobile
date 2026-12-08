@@ -17,6 +17,7 @@ import androidx.room.RoomDatabase
 )
 abstract class CrewRosterDatabase : RoomDatabase() {
     abstract fun dao(): CrewRosterDao
+    fun crewRosterDao(): CrewRosterDao = dao()
 
     companion object {
         @Volatile

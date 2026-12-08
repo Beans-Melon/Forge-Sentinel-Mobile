@@ -182,7 +182,11 @@ object RosterVisionParser {
         var matchedAirport: AirportMeta? = null
         for (w in words) {
             if (w == "DOH") continue
-            CalendarEmojiMapper.resolveAirport(w)?.let { matchedAirport = it; break }
+            val resolved = CalendarEmojiMapper.resolveAirport(w)
+            if (resolved != null) {
+                matchedAirport = resolved
+                break
+            }
         }
         if (matchedAirport == null) {
             matchedAirport = CalendarEmojiMapper.resolveAirport(text)?.takeIf { it.iata != "DOH" }
