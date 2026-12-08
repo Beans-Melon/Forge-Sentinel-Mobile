@@ -245,6 +245,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
+        ShizukuManager.getInstance(this).ensureInitialized();
         handleWidgetDeepLink(getIntent());
 
         ScrollView scroll = new ScrollView(this);
@@ -744,9 +745,10 @@ public class MainActivity extends Activity {
                 UiTheme.miniPill(this, "App Locker", () -> startActivity(new Intent(this, AppLockActivity.class))),
                 UiTheme.miniPill(this, "FS Vault", () -> startActivity(new Intent(this, PasswordManagerActivity.class))),
                 UiTheme.miniPill(this, "FS Uninstaller", () -> startActivity(new Intent(this, UninstallerActivity.class)))), 6);
-        UiTheme.add(this, secSysCard, UiTheme.row2(this,
+        UiTheme.add(this, secSysCard, UiTheme.row3(this,
                 UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY)),
-                UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE))), 0);
+                UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE)),
+                UiTheme.miniPill(this, "Shizuku Hub", () -> ShizukuHubDialog.show(this))), 0);
         UiTheme.add(this, pane, secSysCard, 8);
 
         // Category 5: Utilities & Converters

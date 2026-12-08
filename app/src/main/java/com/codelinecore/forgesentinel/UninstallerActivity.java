@@ -97,6 +97,7 @@ public class UninstallerActivity extends Activity {
     private boolean batchRunning = false;
 
     private ShizukuManager shizukuManager;
+    private final ShizukuManager.StatusListener shizukuListener = this::onShizukuStatusChanged;
 
     private FilterTab activeTab = FilterTab.USER;
     private SortMode sortMode = SortMode.SIZE_DESC;
@@ -125,16 +126,33 @@ public class UninstallerActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
-        shizukuManager = new ShizukuManager(this);
+        shizukuManager = ShizukuManager.getInstance(this);
         buildUi();
-        shizukuManager.start(this::onShizukuStatusChanged);
+        shizukuManager.addListener(shizukuListener);
         loadInstalledApps();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (shizukuManager != null) {
+            ShizukuManager.Status s = shizukuManager.getStatus();
+            onShizukuStatusChanged(s);
+            if (pendingAutoBatchAfterGrant && !batchQueue.isEmpty() && !batchRunning) {
+                if (s == ShizukuManager.Status.ACTIVE) {
+                    pendingAutoBatchAfterGrant = false;
+                    runSilentBatchUninstall();
+                } else if (s == ShizukuManager.Status.PERMISSION_NEEDED) {
+                    shizukuManager.requestPermission(this);
+                }
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
         if (shizukuManager != null) {
-            shizukuManager.stop();
+            shizukuManager.removeListener(shizukuListener);
         }
         executor.shutdownNow();
         super.onDestroy();
@@ -533,10 +551,17 @@ public class UninstallerActivity extends Activity {
         }
         if (status == ShizukuManager.Status.PERMISSION_NEEDED) {
             pendingAutoBatchAfterGrant = true;
-            shizukuManager.requestPermissionOrOpen(this);
+            shizukuManager.requestPermission(this);
             return;
         }
-        // Fallback when Shizuku is not running / not installed: start OS uninstall queue directly (no extra app modal)
+        if (status == ShizukuManager.Status.NOT_RUNNING) {
+            // Shizuku is installed but stopped: auto-open Shizuku so user taps Start, then auto-run batch on return
+            pendingAutoBatchAfterGrant = true;
+            Toast.makeText(this, "Starting Shizuku — tap Start, then return to auto-uninstall.", Toast.LENGTH_LONG).show();
+            shizukuManager.openShizukuApp(this);
+            return;
+        }
+        // Fallback when Shizuku is not installed: start OS uninstall queue directly (no extra app modal)
         dispatchNextBatchItem();
     }
 

@@ -6,19 +6,23 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.widget.Toast;
 
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 import rikka.shizuku.Shizuku;
 
 /**
- * Dedicated Shizuku Lifecycle, Permission & Silent Command Manager for Forge Sentinel Mobile.
- * Uses sticky binder listeners and a whitelisted UserService (ChargeShellUserService)
- * for zero-root, Play Store-compliant privileged batch uninstallation.
+ * App-wide Singleton Shizuku Lifecycle, Permission & Privileged Shell Engine for Forge Sentinel Mobile.
+ * Powers FS Uninstaller (1-click silent batch uninstall), Overview Boost (force-stop & cache trim),
+ * and Charge Sentinel (pass-through control) with zero root calls.
  */
 public final class ShizukuManager {
 
@@ -36,34 +40,47 @@ public final class ShizukuManager {
         void onShizukuStatusChanged(Status status);
     }
 
+    private static volatile ShizukuManager instance;
+
+    public static ShizukuManager getInstance(Context context) {
+        if (instance == null) {
+            synchronized (ShizukuManager.class) {
+                if (instance == null) {
+                    instance = new ShizukuManager(context.getApplicationContext());
+                }
+            }
+        }
+        return instance;
+    }
+
     private final Context appContext;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private StatusListener listener;
+    private final Set<StatusListener> listeners = new CopyOnWriteArraySet<>();
 
-    private IChargeShellService shellService;
-    private boolean userServiceBound = false;
-    private boolean started = false;
+    private volatile IChargeShellService shellService;
+    private volatile boolean userServiceBound = false;
+    private boolean initialized = false;
 
     private final Shizuku.UserServiceArgs serviceArgs = new Shizuku.UserServiceArgs(
             new ComponentName("com.codelinecore.forgesentinel", ChargeShellUserService.class.getName()))
             .daemon(false)
-            .processNameSuffix("uninstaller_shell")
+            .processNameSuffix("sentinel_shizuku")
             .debuggable(false)
-            .version(2);
+            .version(3);
 
     private final ServiceConnection serviceConn = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             shellService = IChargeShellService.Stub.asInterface(service);
             userServiceBound = true;
-            notifyListener();
+            notifyAllListeners();
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
             shellService = null;
             userServiceBound = false;
-            notifyListener();
+            notifyAllListeners();
         }
     };
 
@@ -71,13 +88,13 @@ public final class ShizukuManager {
         if (isPermissionGranted()) {
             bindShellService();
         }
-        notifyListener();
+        notifyAllListeners();
     };
 
     private final Shizuku.OnBinderDeadListener binderDeadListener = () -> {
         shellService = null;
         userServiceBound = false;
-        notifyListener();
+        notifyAllListeners();
     };
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener = (requestCode, grantResult) -> {
@@ -85,7 +102,7 @@ public final class ShizukuManager {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 bindShellService();
             }
-            notifyListener();
+            notifyAllListeners();
         }
     };
 
@@ -93,13 +110,9 @@ public final class ShizukuManager {
         this.appContext = context.getApplicationContext();
     }
 
-    public void start(StatusListener statusListener) {
-        this.listener = statusListener;
-        if (started) {
-            notifyListener();
-            return;
-        }
-        started = true;
+    public synchronized void ensureInitialized() {
+        if (initialized) return;
+        initialized = true;
         try {
             Shizuku.addBinderReceivedListenerSticky(binderReceivedListener);
             Shizuku.addBinderDeadListener(binderDeadListener);
@@ -108,23 +121,29 @@ public final class ShizukuManager {
                 bindShellService();
             }
         } catch (Throwable ignored) {}
-        notifyListener();
     }
 
+    public void addListener(StatusListener listener) {
+        ensureInitialized();
+        if (listener != null) {
+            listeners.add(listener);
+            Status current = getStatus();
+            mainHandler.post(() -> listener.onShizukuStatusChanged(current));
+        }
+    }
+
+    public void removeListener(StatusListener listener) {
+        if (listener != null) listeners.remove(listener);
+    }
+
+    /** Backwards-compatible helper for Activity lifecycle. */
+    public void start(StatusListener statusListener) {
+        addListener(statusListener);
+    }
+
+    /** Backwards-compatible helper; removes listener without tearing down singleton binder. */
     public void stop() {
-        if (!started) return;
-        started = false;
-        listener = null;
-        try {
-            Shizuku.removeBinderReceivedListener(binderReceivedListener);
-            Shizuku.removeBinderDeadListener(binderDeadListener);
-            Shizuku.removeRequestPermissionResultListener(permissionListener);
-            if (userServiceBound) {
-                Shizuku.unbindUserService(serviceArgs, serviceConn, true);
-                userServiceBound = false;
-            }
-        } catch (Throwable ignored) {}
-        shellService = null;
+        // Singleton stays alive across Activities; individual listeners use removeListener().
     }
 
     public boolean isShizukuInstalled() {
@@ -156,6 +175,22 @@ public final class ShizukuManager {
         return isPermissionGranted() && userServiceBound && shellService != null;
     }
 
+    public int getShizukuUid() {
+        try {
+            return isBinderAlive() ? Shizuku.getUid() : -1;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    public int getShizukuVersion() {
+        try {
+            return isBinderAlive() ? Shizuku.getVersion() : -1;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
     public Status getStatus() {
         if (!isShizukuInstalled()) return Status.NOT_INSTALLED;
         if (!isBinderAlive()) return Status.NOT_RUNNING;
@@ -171,61 +206,109 @@ public final class ShizukuManager {
         } catch (Throwable ignored) {}
     }
 
-    public void requestPermissionOrOpen(Activity activity) {
-        Status s = getStatus();
-        if (s == Status.ACTIVE) {
-            if (!userServiceBound) bindShellService();
-            Toast.makeText(activity, "Shizuku is active — 1-click silent batch uninstall ready.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (s == Status.PERMISSION_NEEDED) {
-            try {
+    public void requestPermission(Activity activity) {
+        try {
+            if (isBinderAlive() && !isPermissionGranted()) {
                 Shizuku.requestPermission(REQ_SHIZUKU_PERMISSION);
-            } catch (Throwable e) {
-                Toast.makeText(activity, "Could not request Shizuku permission.", Toast.LENGTH_SHORT).show();
-            }
-            return;
-        }
-        if (s == Status.NOT_RUNNING) {
-            Intent launch = activity.getPackageManager().getLaunchIntentForPackage(SHIZUKU_PACKAGE);
-            if (launch != null) {
-                activity.startActivity(launch);
-                Toast.makeText(activity, "Start Shizuku service, then return to FS Uninstaller.", Toast.LENGTH_LONG).show();
+            } else if (isPermissionGranted()) {
+                bindShellService();
+                Toast.makeText(activity, "Shizuku is already authorized & active.", Toast.LENGTH_SHORT).show();
             } else {
-                Toast.makeText(activity, "Open Shizuku and start the service for silent uninstall.", Toast.LENGTH_LONG).show();
+                openShizukuApp(activity);
             }
-            return;
+        } catch (Throwable e) {
+            Toast.makeText(activity, "Could not request Shizuku permission.", Toast.LENGTH_SHORT).show();
         }
-        Toast.makeText(activity, "Install & start Shizuku for 1-click silent batch uninstall.", Toast.LENGTH_LONG).show();
     }
 
-    /**
-     * Silently uninstalls a package via Shizuku UserService. Must be called off the main thread.
-     * Returns null on success, or an error string on failure.
-     */
-    public String uninstallSilently(String packageName) {
-        if (shellService == null) {
-            return "Shizuku service not bound";
+    public void requestPermissionOrOpen(Activity activity) {
+        Status s = getStatus();
+        if (s == Status.PERMISSION_NEEDED) {
+            requestPermission(activity);
+        } else {
+            ShizukuHubDialog.show(activity);
         }
+    }
+
+    public void openShizukuApp(Activity activity) {
+        Intent launch = activity.getPackageManager().getLaunchIntentForPackage(SHIZUKU_PACKAGE);
+        if (launch != null) {
+            activity.startActivity(launch);
+        } else {
+            openInstallShizuku(activity);
+        }
+    }
+
+    public void openInstallShizuku(Activity activity) {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + SHIZUKU_PACKAGE)));
+        } catch (Exception e) {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/RikkaApps/Shizuku/releases")));
+        }
+    }
+
+    public void openDeveloperOptions(Activity activity) {
+        try {
+            activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        } catch (Exception e) {
+            activity.startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
+    /** Silently uninstalls a package via Shizuku UserService. Call off main thread. Returns null on success. */
+    public String uninstallSilently(String packageName) {
+        if (!ensureBoundSync()) return "Shizuku service not bound";
         try {
             String out = shellService.execCommand("pm uninstall " + packageName);
-            if (out != null && out.toLowerCase(Locale.US).contains("success")) {
-                return null;
-            }
+            if (out != null && out.toLowerCase(Locale.US).contains("success")) return null;
             String outUser0 = shellService.execCommand("pm uninstall --user 0 " + packageName);
-            if (outUser0 != null && outUser0.toLowerCase(Locale.US).contains("success")) {
-                return null;
-            }
+            if (outUser0 != null && outUser0.toLowerCase(Locale.US).contains("success")) return null;
             return (outUser0 != null && !outUser0.isEmpty()) ? outUser0 : (out != null ? out : "Uninstall failed");
         } catch (Throwable e) {
             return e.getMessage() != null ? e.getMessage() : "Shizuku IPC error";
         }
     }
 
-    private void notifyListener() {
-        StatusListener l = this.listener;
-        if (l == null) return;
+    /** Silently force-stops a background package via Shizuku. Call off main thread. */
+    public boolean forceStopPackage(String packageName) {
+        if (!ensureBoundSync()) return false;
+        try {
+            String out = shellService.execCommand("am force-stop " + packageName);
+            return out != null && !out.startsWith("ERR:");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Trims system-wide app caches via Shizuku. Call off main thread. */
+    public boolean trimAllCaches() {
+        if (!ensureBoundSync()) return false;
+        try {
+            String out = shellService.execCommand("pm trim-caches 999999999999");
+            return out != null && !out.startsWith("ERR:");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean ensureBoundSync() {
+        if (isSilentReady()) return true;
+        if (!isPermissionGranted()) return false;
+        bindShellService();
+        int tries = 0;
+        while (!isSilentReady() && tries < 15) {
+            try { Thread.sleep(100L); } catch (InterruptedException ignored) { break; }
+            tries++;
+        }
+        return isSilentReady();
+    }
+
+    private void notifyAllListeners() {
         Status current = getStatus();
-        mainHandler.post(() -> l.onShizukuStatusChanged(current));
+        mainHandler.post(() -> {
+            for (StatusListener l : listeners) {
+                l.onShizukuStatusChanged(current);
+            }
+        });
     }
 }

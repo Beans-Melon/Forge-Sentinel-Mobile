@@ -16,6 +16,10 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(69, "0.69", List.of(
+                    new Change("Added", "Full app-wide Shizuku Engine Hub (Tools → Privacy, Security & System → Shizuku Hub) with live UID/API telemetry, 1-tap Wireless Debugging & Shizuku setup buttons, and 1-tap authorization."),
+                    new Change("Improved", "Automatic Shizuku activation on batch uninstall — if Shizuku is stopped or awaiting permission, FS Uninstaller opens/authorizes Shizuku automatically and resumes your silent batch uninstall the moment you return.")
+            )),
             new Release(68, "0.68", List.of(
                     new Change("Added", "True 1-click Silent Batch Uninstall in FS Uninstaller powered by dedicated ShizukuManager — removed the intermediate confirmation dialog completely."),
                     new Change("Added", "Live Shizuku status pill (Active / Permission Needed / Not Running) with 1-tap authorization, inline real-time batch progress bar, live list updates, and a single expandable completion notification.")
