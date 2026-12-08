@@ -14,18 +14,19 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 object FsCalendarTheme {
-    val BgObsidian = Color(0xFF0B0D10)
-    val CardSurface = Color(0xFF12161C)
-    val GridBorder = Color(0xFF1E242E)
-    val TextPrimary = Color(0xFFF8FAFC)
-    val TextSecondary = Color(0xFF94A3B8)
+    // Official Forge Sentinel Brand Tokens
+    val BgObsidian = Color(0xFF0B0D10)    // Void Obsidian
+    val CardSurface = Color(0xFF14181F)   // Carbon Slate
+    val GridBorder = Color(0xFF2A313D)    // Hairline Alloy
+    val TextPrimary = Color(0xFFF5F7FA)   // Titanium White
+    val TextSecondary = Color(0xFF94A3B8) // Brushed Silver
 
-    val SentinelCyan = Color(0xFF06B6D4)
-    val ForgeAmber = Color(0xFFF59E0B)
-    val EmeraldPulse = Color(0xFF10B981)
-    val VioletAccent = Color(0xFF8B5CF6)
-    val CrimsonSignal = Color(0xFFEF4444)
-    val SlateMuted = Color(0xFF64748B)
+    val SentinelCyan = Color(0xFF60A5FA)  // Information / Focus / Travel
+    val ForgeAmber = Color(0xFFFBBF24)    // Warning / Standby / Work
+    val EmeraldPulse = Color(0xFF4ADE80)  // Success / Leave / Family
+    val VioletAccent = Color(0xFF8B5CF6)  // Birthdays & Custom
+    val CrimsonSignal = Color(0xFFF87171) // Error / Urgent / Live Time Line
+    val SlateMuted = Color(0xFF64748B)    // Pewter Gray / OFF & REST
 
     val MonoBadge = TextStyle(
         fontFamily = FontFamily.Monospace,

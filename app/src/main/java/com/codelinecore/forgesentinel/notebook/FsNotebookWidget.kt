@@ -64,9 +64,8 @@ class FsNotebookWidget : GlanceAppWidget() {
         provideContent {
             val size = LocalSize.current
             val isCompact = size.width < LARGE_4X3.width || size.height < LARGE_4X3.height
-            val composerIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(MainActivity.EXTRA_OPEN_NOTEBOOK_COMPOSER, true)
+            val composerIntent = Intent(context, WidgetQuickAddNotebookActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             }
 
             if (isCompact) {

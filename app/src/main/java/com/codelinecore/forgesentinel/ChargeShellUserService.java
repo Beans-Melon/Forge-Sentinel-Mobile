@@ -18,10 +18,12 @@ public class ChargeShellUserService extends IChargeShellService.Stub {
     @Override
     public String execCommand(String command) {
         if (command == null) return "";
-        // Whitelist strictly to system pass_through get/put commands
-        if (!"settings put system pass_through 1".equals(command)
-                && !"settings put system pass_through 0".equals(command)
-                && !"settings get system pass_through".equals(command)) {
+        // Whitelist strictly to system pass_through get/put and safe package uninstall commands
+        boolean allowed = "settings put system pass_through 1".equals(command)
+                || "settings put system pass_through 0".equals(command)
+                || "settings get system pass_through".equals(command)
+                || isSafePmUninstall(command);
+        if (!allowed) {
             return "ERR:blocked";
         }
         try {
@@ -40,5 +42,18 @@ public class ChargeShellUserService extends IChargeShellService.Stub {
         } catch (Exception e) {
             return "ERR:" + e.getMessage();
         }
+    }
+
+    private static boolean isSafePmUninstall(String cmd) {
+        String pkg;
+        if (cmd.startsWith("pm uninstall --user 0 ")) {
+            pkg = cmd.substring("pm uninstall --user 0 ".length()).trim();
+        } else if (cmd.startsWith("pm uninstall ")) {
+            pkg = cmd.substring("pm uninstall ".length()).trim();
+        } else {
+            return false;
+        }
+        if (pkg.isEmpty() || "com.codelinecore.forgesentinel".equals(pkg)) return false;
+        return pkg.matches("[a-zA-Z0-9._]+");
     }
 }

@@ -110,8 +110,24 @@
             android:exported="false" />
 
         <activity
+            android:name=".notebook.WidgetQuickAddNotebookActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".budget.BudgetingActivity"
             android:exported="false" />
+
+        <activity
+            android:name=".budget.WidgetQuickAddBudgetActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".fscalendar.ui.calendar.FsCalendarActivity"

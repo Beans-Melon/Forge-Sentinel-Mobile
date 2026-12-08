@@ -7,7 +7,7 @@ plugins {
 android {
  namespace 'com.codelinecore.forgesentinel'
  compileSdk 35
- defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 66; versionName '0.66' }
+ defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 67; versionName '0.67' }
  signingConfigs {
   debug {
    storeFile file('debug-ota.keystore')

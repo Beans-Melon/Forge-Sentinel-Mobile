@@ -5,6 +5,8 @@ import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
@@ -18,9 +20,12 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
@@ -30,6 +35,8 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.state.GlanceStateDefinition
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -38,13 +45,19 @@ import com.codelinecore.forgesentinel.MainActivity
 import com.codelinecore.forgesentinel.R
 import java.util.Locale
 
-private val WidgetBg = Color(0xFF11151C)
-private val WidgetChipBg = Color(0xFF1A202B)
-private val WidgetText = Color(0xFFF5F7FA)
-private val WidgetMuted = Color(0xFF8C95A6)
-private val WidgetTrack = Color(0xFF283140)
+private val WidgetBg = Color(0xFF14181F)     // Carbon Slate
+private val WidgetChipBg = Color(0xFF1E242E) // Graphite Steel
+private val WidgetText = Color(0xFFF5F7FA)   // Titanium White
+private val WidgetMuted = Color(0xFF94A3B8)  // Brushed Silver
+private val WidgetTrack = Color(0xFF2A313D)  // Hairline Alloy
 
 class FsBudgetWidget : GlanceAppWidget() {
+
+    companion object {
+        val KEY_BALANCE_HIDDEN = booleanPreferencesKey("budget_balance_hidden")
+    }
+
+    override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val prefs = BudgetPreferences(context)
@@ -56,74 +69,91 @@ class FsBudgetWidget : GlanceAppWidget() {
         val left = (limit - spent).coerceAtLeast(0.0)
         val progress = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
         val pctInt = (progress * 100f).toInt()
-        val isHidden = prefs.isWidgetBalanceHidden()
-        val spentText = if (isHidden) "$currency XXXXX.XX" else String.format(Locale.US, "%s %,.2f", currency, spent)
-        val leftText = if (isHidden) "$currency XXXXX.XX" else String.format(Locale.US, "%s %,.2f", currency, left)
-        val pctText = if (isHidden) "••%" else "$pctInt%"
-        val barProgress = if (isHidden) 0f else progress
+        val fallbackHidden = prefs.isWidgetBalanceHidden()
 
         val openBudgetIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_BUDGET, true)
         }
-        val addTxIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(MainActivity.EXTRA_OPEN_BUDGET_ADD, true)
+        val addTxIntent = Intent(context, WidgetQuickAddBudgetActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
         }
 
         provideContent {
+            val glancePrefs = currentState<Preferences>()
+            val isHidden = glancePrefs[KEY_BALANCE_HIDDEN] ?: fallbackHidden
+            val spentText = if (isHidden) "$currency XXXXX.XX" else String.format(Locale.US, "%s %,.2f", currency, spent)
+            val leftText = if (isHidden) "$currency XXXXX.XX" else String.format(Locale.US, "%s %,.2f", currency, left)
+            val pctText = if (isHidden) "••%" else "$pctInt%"
+            val barProgress = if (isHidden) 0f else progress
+
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
                     .background(WidgetBg)
                     .cornerRadius(18.dp)
                     .padding(14.dp)
-                    .clickable(actionStartActivity(openBudgetIntent))
             ) {
-                // Header: Shield + FORGE SENTINEL | Budgeting + This month pill
+                // Header: Shield + FORGE SENTINEL | Budgeting + dedicated Reveal/Hide button
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        provider = ImageProvider(R.drawable.fs_icon),
-                        contentDescription = "Forge Sentinel",
-                        modifier = GlanceModifier.size(20.dp)
-                    )
-                    Spacer(GlanceModifier.width(6.dp))
-                    Text(
-                        text = "FORGE SENTINEL",
-                        style = TextStyle(
-                            color = ColorProvider(WidgetText),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        modifier = GlanceModifier
+                            .defaultWeight()
+                            .clickable(actionStartActivity(openBudgetIntent)),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            provider = ImageProvider(R.drawable.fs_icon),
+                            contentDescription = "Forge Sentinel",
+                            modifier = GlanceModifier.size(20.dp)
                         )
-                    )
-                    Text(
-                        text = "  |  Budgeting",
-                        style = TextStyle(
-                            color = ColorProvider(WidgetMuted),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        modifier = GlanceModifier.defaultWeight()
-                    )
-                    Text(
-                        text = if (isHidden) "🔒 Reveal" else "🔓 Hide",
-                        style = TextStyle(color = ColorProvider(WidgetText), fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        Spacer(GlanceModifier.width(6.dp))
+                        Text(
+                            text = "FORGE SENTINEL",
+                            style = TextStyle(
+                                color = ColorProvider(WidgetText),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                        Text(
+                            text = " | Budget",
+                            style = TextStyle(
+                                color = ColorProvider(WidgetMuted),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                    }
+                    Box(
                         modifier = GlanceModifier
                             .background(WidgetChipBg)
-                            .cornerRadius(8.dp)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                            .clickable(actionRunCallback<ToggleBudgetBalanceAction>())
-                    )
+                            .cornerRadius(10.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .clickable(actionRunCallback<ToggleBudgetBalanceAction>()),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isHidden) "🔒 Reveal" else "🔓 Hide",
+                            style = TextStyle(
+                                color = ColorProvider(WidgetText),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
                 }
 
-                Spacer(GlanceModifier.height(12.dp))
+                Spacer(GlanceModifier.height(10.dp))
 
-                // Spent vs Left row
+                // Spent vs Left row (tapping opens Budgeting)
                 Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .clickable(actionStartActivity(openBudgetIntent)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = GlanceModifier.defaultWeight()) {
@@ -205,7 +235,16 @@ class FsBudgetWidget : GlanceAppWidget() {
 
 class ToggleBudgetBalanceAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        BudgetPreferences(context).toggleWidgetBalanceHidden()
-        FsBudgetWidget().updateAll(context)
+        val prefs = BudgetPreferences(context)
+        var nextHidden = !prefs.isWidgetBalanceHidden()
+        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { state ->
+            val current = state[FsBudgetWidget.KEY_BALANCE_HIDDEN] ?: prefs.isWidgetBalanceHidden()
+            nextHidden = !current
+            state.toMutablePreferences().apply {
+                this[FsBudgetWidget.KEY_BALANCE_HIDDEN] = nextHidden
+            }
+        }
+        prefs.setWidgetBalanceHidden(nextHidden)
+        FsBudgetWidget().update(context, glanceId)
     }
 }

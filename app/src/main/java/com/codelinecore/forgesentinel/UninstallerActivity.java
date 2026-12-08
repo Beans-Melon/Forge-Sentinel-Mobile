@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -15,6 +17,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
@@ -50,6 +53,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import rikka.shizuku.Shizuku;
+
 /**
  * FS Uninstaller Pro:
  * - User / System / History tabs with instant search
@@ -61,6 +66,7 @@ public class UninstallerActivity extends Activity {
 
     private static final int REQ_UNINSTALL_SINGLE = 6101;
     private static final int REQ_UNINSTALL_BATCH = 6102;
+    private static final int REQ_SHIZUKU_UNINSTALL = 6103;
     private static final String PREFS = "fs_uninstaller";
 
     private enum FilterTab { USER, SYSTEM, HISTORY }
@@ -87,6 +93,36 @@ public class UninstallerActivity extends Activity {
     private int batchCompleted = 0;
     private String pendingSinglePkg = "";
 
+    private IChargeShellService shizukuShell;
+    private boolean shizukuBound = false;
+    private final Shizuku.UserServiceArgs shizukuServiceArgs = new Shizuku.UserServiceArgs(
+            new ComponentName("com.codelinecore.forgesentinel", ChargeShellUserService.class.getName()))
+            .daemon(false)
+            .processNameSuffix("uninstaller_shell")
+            .debuggable(false)
+            .version(2);
+    private final ServiceConnection shizukuConn = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            shizukuShell = IChargeShellService.Stub.asInterface(service);
+            shizukuBound = true;
+            mainHandler.post(() -> updateShizukuBadge());
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            shizukuShell = null;
+            shizukuBound = false;
+            mainHandler.post(() -> updateShizukuBadge());
+        }
+    };
+    private final Shizuku.OnRequestPermissionResultListener shizukuPermListener = (requestCode, grantResult) -> {
+        if (requestCode == REQ_SHIZUKU_UNINSTALL && grantResult == PackageManager.PERMISSION_GRANTED) {
+            tryBindShizuku();
+            mainHandler.post(() -> Toast.makeText(this, "Shizuku silent batch uninstall enabled!", Toast.LENGTH_SHORT).show());
+        }
+    };
+
     private FilterTab activeTab = FilterTab.USER;
     private SortMode sortMode = SortMode.SIZE_DESC;
     private String searchQuery = "";
@@ -110,13 +146,54 @@ public class UninstallerActivity extends Activity {
         getWindow().setNavigationBarColor(UiTheme.BG);
 
         buildUi();
+        initShizuku();
         loadInstalledApps();
     }
 
     @Override
     protected void onDestroy() {
+        try {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermListener);
+            if (shizukuBound) {
+                Shizuku.unbindUserService(shizukuServiceArgs, shizukuConn, true);
+                shizukuBound = false;
+            }
+        } catch (Throwable ignored) {}
         executor.shutdownNow();
         super.onDestroy();
+    }
+
+    private void initShizuku() {
+        try {
+            Shizuku.addRequestPermissionResultListener(shizukuPermListener);
+            if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                tryBindShizuku();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void tryBindShizuku() {
+        try {
+            if (!shizukuBound && Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                Shizuku.bindUserService(shizukuServiceArgs, shizukuConn);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean isShizukuSilentReady() {
+        try {
+            return shizukuBound && shizukuShell != null && Shizuku.pingBinder()
+                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void updateShizukuBadge() {
+        if (statsBadge == null) return;
+        if (isShizukuSilentReady()) {
+            UiTheme.updateBadge(this, statsBadge, "SILENT READY", UiTheme.GREEN);
+        }
     }
 
     private void buildUi() {
@@ -453,12 +530,73 @@ public class UninstallerActivity extends Activity {
         batchIndex = 0;
         batchCompleted = 0;
 
-        new AlertDialog.Builder(this)
+        if (isShizukuSilentReady()) {
+            // Single confirmation -> silent batch uninstall of all selected apps with ZERO per-app OS prompts
+            new AlertDialog.Builder(this)
+                    .setTitle("Silent Batch Uninstall (" + batchQueue.size() + " apps)")
+                    .setMessage(names + "\n\nAll selected apps will be uninstalled silently via Shizuku with no further prompts.")
+                    .setPositiveButton("Uninstall All", (d, w) -> runSilentBatchUninstall())
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+
+        // Check if Shizuku is running but needs permission grant
+        boolean shizukuRunning = false;
+        try {
+            shizukuRunning = Shizuku.pingBinder();
+        } catch (Throwable ignored) {}
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Batch Uninstall (" + batchQueue.size() + " apps)")
-                .setMessage(names + "\n\nAndroid OS requires confirming each package's system prompt.")
-                .setPositiveButton("Start Batch Uninstall", (d, w) -> dispatchNextBatchItem())
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setMessage(names + (shizukuRunning
+                        ? "\n\nTap 'Enable Silent Mode' to grant Shizuku and uninstall all apps with ZERO extra prompts."
+                        : "\n\nAndroid OS enforces per-app confirmation unless Shizuku is running. Start Shizuku for 1-click silent batch uninstall, or proceed with OS prompts."))
+                .setPositiveButton("Proceed", (d, w) -> dispatchNextBatchItem())
+                .setNegativeButton("Cancel", null);
+        if (shizukuRunning) {
+            b.setNeutralButton("Enable Silent Mode", (d, w) -> {
+                try {
+                    Shizuku.requestPermission(REQ_SHIZUKU_UNINSTALL);
+                } catch (Throwable ignored) {}
+            });
+        }
+        b.show();
+    }
+
+    private void runSilentBatchUninstall() {
+        final List<AppItem> queueCopy = new ArrayList<>(batchQueue);
+        UiTheme.updateBadge(this, statsBadge, "0/" + queueCopy.size(), UiTheme.AMBER);
+        executor.execute(() -> {
+            int removed = 0;
+            for (int i = 0; i < queueCopy.size(); i++) {
+                AppItem item = queueCopy.get(i);
+                final int step = i + 1;
+                mainHandler.post(() -> UiTheme.updateBadge(this, statsBadge, step + "/" + queueCopy.size(), UiTheme.AMBER));
+                boolean ok = false;
+                try {
+                    String out = shizukuShell != null ? shizukuShell.execCommand("pm uninstall " + item.packageName) : "";
+                    if (out != null && out.toLowerCase(Locale.US).contains("success")) {
+                        ok = true;
+                    } else if (shizukuShell != null) {
+                        String outUser0 = shizukuShell.execCommand("pm uninstall --user 0 " + item.packageName);
+                        ok = outUser0 != null && outUser0.toLowerCase(Locale.US).contains("success");
+                    }
+                } catch (Throwable ignored) {}
+                if (ok || !isPackageInstalled(item.packageName)) {
+                    removed++;
+                    recordUninstalled(item);
+                }
+            }
+            final int totalRemoved = removed;
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                Toast.makeText(this, "Silently uninstalled " + totalRemoved + " of " + queueCopy.size() + " app(s).", Toast.LENGTH_LONG).show();
+                selectedPackages.clear();
+                updateBatchUi();
+                loadInstalledApps();
+            });
+        });
     }
 
     private void dispatchNextBatchItem() {

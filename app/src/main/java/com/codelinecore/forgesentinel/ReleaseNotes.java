@@ -16,6 +16,35 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(67, "0.67", List.of(
+                    new Change("Improved", "Full Forge Sentinel Brand UI Overhaul across the entire app and widgets — Void Obsidian (#0B0D10), Carbon Slate (#14181F), Graphite Steel (#1E242E), Hairline Alloy (#2A313D), Titanium White (#F5F7FA), Brushed Silver (#94A3B8), and Forge Orange (#FF6200) with refined 16dp cards and elevated 4-tier button hierarchy."),
+                    new Change("Added", "FS Budgeting & FS Notebook widget instant Quick-Add overlays — tap + Add or + Note right from your home screen to save transactions or pinned notes directly over your wallpaper without opening the main app."),
+                    new Change("Fixed", "FS Budgeting widget Reveal / Hide button now updates Glance state reliably with its own dedicated tap target (no parent click interception)."),
+                    new Change("Added", "FS Uninstaller single-confirmation Silent Batch Uninstall via Shizuku — remove multiple selected apps with one prompt and zero per-app OS popups."),
+                    new Change("Added", "Complete in-app What’s New release notes history for all recent versions.")
+            )),
+            new Release(66, "0.66", List.of(
+                    new Change("Added", "FS Tube Children’s Screentime Timer (⏱ Timer) with 5m–60m presets and custom minutes that halts playback and completely closes the app at 00:00."),
+                    new Change("Added", "FS Budgeting widget Balance Privacy Lock / Reveal toggle — balances default to XXXXX.XX until unlocked with a tap."),
+                    new Change("Added", "Metals Calc → Installments → FS Budgeting pipeline: register monthly EMI plans (all months + down payment) starting on any chosen day/month directly into Budgeting."),
+                    new Change("Improved", "Renamed all home screen widgets by function (FS Notebook — Notes & Reminders, FS Budgeting — Monthly Spending, FS Calendar — Schedule & Flights) with descriptions.")
+            )),
+            new Release(65, "0.65", List.of(
+                    new Change("Added", "Rebuilt FS Calendar with swipeable Month view (inline Day Agenda Drawer), 3D/5D/7D Week timeline, precision Day view (Daily Command Header & free-time gaps), and Agenda view."),
+                    new Change("Added", "Direct Android Share-Sheet (ACTION_SEND) screenshot import for monthly rosters and bookings/tickets, Natural Language Quick-Add, two-way Google Calendar sync, Offline Pass Vault, and 2x2 / 4x2 Glance widgets."),
+                    new Change("Improved", "Reorganized Overview and Tools: removed the crowded rail under Boost and grouped all Forge Sentinel apps into 5 categorized cards inside Tools.")
+            )),
+            new Release(64, "0.64", List.of(
+                    new Change("Added", "Initial FS Calendar suite with ML Kit OCR scanner, IATA flag tagging, dual-timezone layover clocks, standby activation, and Glance home screen widgets."),
+                    new Change("Fixed", "Samsung One UI tablet black-circle launcher icon — replaced with transparent adaptive foreground, monochrome icon, full mipmap densities, and crisp notification status icons.")
+            )),
+            new Release(62, "0.62", List.of(
+                    new Change("Improved", "FS Budgeting full functional audit: Android 11+ safe Bank SMS scanning, custom categories, monthly budget limits, CSV export, and real-time widget sync.")
+            )),
+            new Release(61, "0.61", List.of(
+                    new Change("Added", "FS Budgeting with Compose UI, automatic Bank SMS transaction parser, Room storage, and Jetpack Glance monthly spending widget."),
+                    new Change("Added", "FS Notebook with reminders, automated email dispatch (SMTP & Gmail API), two-way Calendar sync, and Glance widgets.")
+            )),
             new Release(42, "0.42", List.of(
                     new Change("Added", "Save and reopen bookmarks in FS Browser."),
                     new Change("Restored", "Forge Sentinel Search and animated segmented download progress."),

@@ -15,21 +15,32 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 /**
- * Shared visual tokens, card containers, and 3-tier button hierarchy for Forge Sentinel Mobile.
+ * Official Forge Sentinel Brand System:
+ * Void Obsidian (#0B0D10), Carbon Slate (#14181F), Graphite Steel (#1E242E), Hairline Alloy (#2A313D),
+ * Titanium White (#F5F7FA), Brushed Silver (#94A3B8), Pewter Gray (#64748B),
+ * Forge Orange (#FF6200 / Pressed #E95700), and semantic status colors.
  */
 final class UiTheme {
-    // Pure-black AMOLED Forge Sentinel brand design tokens
-    static final int BG = 0xFF000000;
-    static final int CARD = 0xFF0A0B0F;
-    static final int CARD_ALT = 0xFF12141B;
-    static final int BORDER = 0xFF1E222D;
-    static final int SELECTION = 0xFF402514;
-    static final int TEXT_PRIMARY = 0xFFF4F6FA;
-    static final int TEXT_MUTED = 0xFF8B93A4;
-    static final int ORANGE = 0xFFFF6600;
-    static final int GREEN = 0xFF2ECC71;
-    static final int AMBER = 0xFFF39C12;
-    static final int RED = 0xFFE74C3C;
+    // Official Forge Sentinel Core Palette
+    static final int BG = 0xFF0B0D10;             // Void Obsidian — main canvas & nav bars
+    static final int CARD = 0xFF14181F;           // Carbon Slate — cards, ledgers, modals, widgets
+    static final int CARD_ALT = 0xFF1E242E;       // Graphite Steel — inputs, active tabs, pressed surfaces
+    static final int BORDER = 0xFF2A313D;         // Hairline Alloy — card outlines, separators, grid lines
+    static final int SELECTION = 0xFF1E242E;      // Graphite Steel active surface
+    static final int TEXT_PRIMARY = 0xFFF5F7FA;   // Titanium White — headings, key figures
+    static final int TEXT_MUTED = 0xFF94A3B8;     // Brushed Silver — subtitles, timestamps, metadata
+    static final int DISABLED = 0xFF64748B;       // Pewter Gray — disabled controls, inactive icons
+
+    // Brand Accent & Interaction
+    static final int ORANGE = 0xFFFF6200;         // Forge Orange — primary CTA, shield accent, selection
+    static final int ORANGE_HOVER = 0xFFFF7B26;   // Forge Orange Hover — highlighted states
+    static final int ORANGE_PRESSED = 0xFFE95700; // Forge Orange Pressed — pressed primary actions
+
+    // Semantic Status Colors (always paired with label or icon)
+    static final int GREEN = 0xFF4ADE80;          // Success
+    static final int AMBER = 0xFFFBBF24;          // Warning
+    static final int RED = 0xFFF87171;            // Error
+    static final int INFO = 0xFF60A5FA;           // Information
 
     private UiTheme() {}
 
@@ -46,7 +57,7 @@ final class UiTheme {
 
     static GradientDrawable outlinedRounded(int fillColor, int strokeColor, int radiusDp, Context ctx) {
         GradientDrawable d = rounded(fillColor, radiusDp, ctx);
-        d.setStroke(dp(ctx, 1), strokeColor);
+        d.setStroke(Math.max(1, dp(ctx, 1)), strokeColor);
         return d;
     }
 
@@ -76,8 +87,8 @@ final class UiTheme {
 
     static TextView sectionTitle(Context ctx, String s) {
         TextView t = text(ctx, s.toUpperCase(java.util.Locale.US), 11, TEXT_MUTED, true);
-        t.setLetterSpacing(0.08f);
-        t.setPadding(0, dp(ctx, 4), 0, 0);
+        t.setLetterSpacing(0.10f);
+        t.setPadding(0, dp(ctx, 6), 0, dp(ctx, 2));
         return t;
     }
 
@@ -86,25 +97,26 @@ final class UiTheme {
         v.setBackgroundColor(BORDER);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(ctx, 1)));
-        lp.topMargin = dp(ctx, 6);
-        lp.bottomMargin = dp(ctx, 8);
+        lp.topMargin = dp(ctx, 8);
+        lp.bottomMargin = dp(ctx, 10);
         v.setLayoutParams(lp);
         return v;
     }
 
     static TextView badge(Context ctx, String label, int color) {
-        TextView b = text(ctx, label, 11, color, true);
-        int padH = dp(ctx, 9);
-        int padV = dp(ctx, 3);
+        TextView b = text(ctx, label, 10, color, true);
+        b.setLetterSpacing(0.06f);
+        int padH = dp(ctx, 10);
+        int padV = dp(ctx, 4);
         b.setPadding(padH, padV, padH, padV);
-        b.setBackground(outlinedRounded(withAlpha(color, 0x22), withAlpha(color, 0x88), 8, ctx));
+        b.setBackground(outlinedRounded(withAlpha(color, 0x22), withAlpha(color, 0x66), 10, ctx));
         return b;
     }
 
     static void updateBadge(Context ctx, TextView b, String label, int color) {
         b.setText(label);
         b.setTextColor(color);
-        b.setBackground(outlinedRounded(withAlpha(color, 0x22), withAlpha(color, 0x88), 8, ctx));
+        b.setBackground(outlinedRounded(withAlpha(color, 0x22), withAlpha(color, 0x66), 10, ctx));
     }
 
     static int withAlpha(int color, int alpha) {
@@ -126,7 +138,7 @@ final class UiTheme {
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         row.addView(left, lp1);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        lp2.leftMargin = dp(ctx, 6);
+        lp2.leftMargin = dp(ctx, 8);
         row.addView(right, lp2);
         return row;
     }
@@ -136,10 +148,10 @@ final class UiTheme {
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         row.addView(v1, lp1);
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp2.leftMargin = dp(ctx, 6);
+        lp2.leftMargin = dp(ctx, 8);
         row.addView(v2, lp2);
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp3.leftMargin = dp(ctx, 6);
+        lp3.leftMargin = dp(ctx, 8);
         row.addView(v3, lp3);
         return row;
     }
@@ -172,24 +184,24 @@ final class UiTheme {
         LinearLayout c = card(ctx);
         LinearLayout hdr = horizontal(ctx);
         TextView titleTv = text(ctx, title, 11, TEXT_MUTED, true);
-        titleTv.setLetterSpacing(0.06f);
+        titleTv.setLetterSpacing(0.08f);
         hdr.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         if (badgeText != null && !badgeText.isEmpty()) {
             TextView b = badge(ctx, badgeText, badgeColor);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            blp.rightMargin = dp(ctx, 6);
+            blp.rightMargin = dp(ctx, 8);
             hdr.addView(b, blp);
         }
 
-        TextView chevron = text(ctx, expandedByDefault ? "▴" : "▾", 13, ORANGE, true);
+        TextView chevron = text(ctx, expandedByDefault ? "▴" : "▾", 14, ORANGE, true);
         chevron.setPadding(dp(ctx, 4), 0, dp(ctx, 2), 0);
         hdr.addView(chevron);
 
         LinearLayout body = vertical(ctx);
         body.setVisibility(expandedByDefault ? View.VISIBLE : View.GONE);
-        body.setPadding(0, dp(ctx, 8), 0, 0);
+        body.setPadding(0, dp(ctx, 10), 0, 0);
 
         hdr.setOnClickListener(v -> {
             boolean show = body.getVisibility() != View.VISIBLE;
@@ -213,41 +225,42 @@ final class UiTheme {
 
     static LinearLayout card(Context ctx) {
         LinearLayout c = vertical(ctx);
-        c.setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11));
-        c.setBackground(outlinedRounded(CARD, BORDER, 12, ctx));
+        c.setPadding(dp(ctx, 15), dp(ctx, 13), dp(ctx, 15), dp(ctx, 13));
+        c.setBackground(outlinedRounded(CARD, BORDER, 16, ctx));
         return c;
     }
 
-    /** Tier 1: High-emphasis primary CTA button. */
+    /** Tier 1: High-emphasis Forge Orange primary CTA with Void Obsidian text and pressed state. */
     static Button primaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, BG, 12, true, 36, 11, 6, action);
-        StateListDrawable background = new StateListDrawable();
-        background.addState(new int[]{-android.R.attr.state_enabled}, rounded(BORDER, 8, ctx));
-        background.addState(new int[0], buttonSurface(ctx, ORANGE, ORANGE, 8));
-        b.setBackground(background);
+        Button b = styledButton(ctx, title, BG, 13, true, 44, 14, 8, action);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{-android.R.attr.state_enabled}, outlinedRounded(CARD_ALT, BORDER, 12, ctx));
+        states.addState(new int[]{android.R.attr.state_pressed}, rounded(ORANGE_PRESSED, 12, ctx));
+        states.addState(new int[0], rounded(ORANGE, 12, ctx));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(BG, 0x28)), states, null));
         b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
-                new int[]{TEXT_MUTED, BG}));
+                new int[]{DISABLED, BG}));
         return b;
     }
 
-    /** Tier 2: Outlined secondary action button. */
+    /** Tier 2: Graphite Steel outlined secondary action button. */
     static Button secondaryButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, false, 32, 10, 5, action);
-        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 8));
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 12, true, 40, 12, 7, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 11));
         return b;
     }
 
-    /** Tier 3: Compact pill button for grids and toolbars. */
+    /** Tier 3: Compact action button for grids, toolbars, and inline controls. */
     static Button compactButton(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, false, 28, 8, 4, action);
-        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 7));
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, true, 36, 10, 6, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 10));
         return b;
     }
 
-    /** Tier 4: Ultra-compact pill for roll-to-side horizontal rails. */
+    /** Tier 4: Pill button for horizontal rails and categorized Tools tiles. */
     static Button miniPill(Context ctx, String title, Runnable action) {
-        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, true, 28, 10, 4, action);
-        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 14));
+        Button b = styledButton(ctx, title, TEXT_PRIMARY, 11, true, 36, 12, 6, action);
+        b.setBackground(buttonSurface(ctx, CARD_ALT, BORDER, 18));
         return b;
     }
 
@@ -278,13 +291,13 @@ final class UiTheme {
 
     static void styleSelection(Button button, boolean selected) {
         button.setSelected(selected);
-        button.setTextColor(selected ? ORANGE : TEXT_MUTED);
+        button.setTextColor(selected ? TEXT_PRIMARY : TEXT_MUTED);
         button.setBackground(buttonSurface(button.getContext(),
-                selected ? SELECTION : CARD, selected ? ORANGE : BORDER, 8));
+                selected ? CARD_ALT : CARD, selected ? ORANGE : BORDER, 14));
     }
 
     private static RippleDrawable buttonSurface(Context ctx, int fill, int border, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(withAlpha(TEXT_PRIMARY, 0x33)),
+        return new RippleDrawable(ColorStateList.valueOf(withAlpha(TEXT_PRIMARY, 0x26)),
                 outlinedRounded(fill, border, radius, ctx), null);
     }
 

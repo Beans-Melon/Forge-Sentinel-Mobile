@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Official Forge Sentinel Brand Palette -->
     <color name="ic_launcher_bg">#0B0D10</color>
-    <color name="fs_background">#08090B</color>
-    <color name="fs_panel">#14171C</color>
-    <color name="fs_border">#2F343E</color>
-    <color name="fs_selection">#402514</color>
-    <color name="fs_text">#F2F2F2</color>
-    <color name="fs_muted">#ABB2BE</color>
-    <color name="fs_orange">#FF6400</color>
+    <color name="fs_background">#0B0D10</color>
+    <color name="fs_panel">#14181F</color>
+    <color name="fs_surface_alt">#1E242E</color>
+    <color name="fs_border">#2A313D</color>
+    <color name="fs_selection">#1E242E</color>
+    <color name="fs_text">#F5F7FA</color>
+    <color name="fs_muted">#94A3B8</color>
+    <color name="fs_disabled">#64748B</color>
+    <color name="fs_orange">#FF6200</color>
+    <color name="fs_orange_hover">#FF7B26</color>
+    <color name="fs_orange_pressed">#E95700</color>
+    <color name="fs_success">#4ADE80</color>
+    <color name="fs_warning">#FBBF24</color>
+    <color name="fs_error">#F87171</color>
+    <color name="fs_info">#60A5FA</color>
 </resources>

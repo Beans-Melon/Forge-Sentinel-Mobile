@@ -323,8 +323,12 @@ public class MainActivity extends Activity {
         hdr.addView(icon, iconLp);
 
         LinearLayout titleCol = UiTheme.vertical(this);
-        titleCol.addView(UiTheme.text(this, "FORGE SENTINEL", 15, UiTheme.TEXT_PRIMARY, true));
-        titleCol.addView(UiTheme.text(this, "MOBILE CONSOLE  ·  " + appVersion.toUpperCase(Locale.US), 10, UiTheme.TEXT_MUTED, true));
+        TextView brandTitle = UiTheme.text(this, "FORGE SENTINEL", 16, UiTheme.TEXT_PRIMARY, true);
+        brandTitle.setLetterSpacing(0.06f);
+        titleCol.addView(brandTitle);
+        TextView subTitle = UiTheme.text(this, "MOBILE CONSOLE  ·  " + appVersion.toUpperCase(Locale.US), 10, UiTheme.TEXT_MUTED, true);
+        subTitle.setLetterSpacing(0.08f);
+        titleCol.addView(subTitle);
         hdr.addView(titleCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button dlBtn = UiTheme.compactButton(this, "Downloads", () -> startActivity(new Intent(this, DownloadManagerActivity.class)));
@@ -345,11 +349,11 @@ public class MainActivity extends Activity {
         android.widget.HorizontalScrollView rail = UiTheme.horizontalRail(
                 this, tabOverviewBtn, tabOptimizeBtn, tabBackupBtn, tabToolsBtn, tabSecurityBtn, tabHardwareBtn);
         LinearLayout barWrap = UiTheme.vertical(this);
-        barWrap.setBackground(UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 10, this));
-        int p = UiTheme.dp(this, 4);
+        barWrap.setBackground(UiTheme.outlinedRounded(UiTheme.CARD, UiTheme.BORDER, 16, this));
+        int p = UiTheme.dp(this, 6);
         barWrap.setPadding(p, p, p, p);
         barWrap.addView(rail);
-        UiTheme.add(this, root, barWrap, 8);
+        UiTheme.add(this, root, barWrap, 10);
     }
 
     private Button createTabButton(String label, Runnable onClick) {
