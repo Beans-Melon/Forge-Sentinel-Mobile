@@ -83,7 +83,14 @@ enum class CalendarViewMode(val label: String) {
 
 class FsCalendarActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_OPEN_DATE = "fs_cal_open_date"
+        const val EXTRA_QUICK_ADD = "fs_cal_quick_add"
+    }
+
     private var incomingShareUri by mutableStateOf<Uri?>(null)
+    private var incomingOpenDate by mutableStateOf<LocalDate?>(null)
+    private var incomingQuickAdd by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +100,10 @@ class FsCalendarActivity : ComponentActivity() {
             FsCalendarScreen(
                 incomingShareUri = incomingShareUri,
                 onConsumeShareUri = { incomingShareUri = null },
+                incomingOpenDate = incomingOpenDate,
+                onConsumeOpenDate = { incomingOpenDate = null },
+                incomingQuickAdd = incomingQuickAdd,
+                onConsumeQuickAdd = { incomingQuickAdd = false },
                 onBack = { finish() }
             )
         }
@@ -117,6 +128,15 @@ class FsCalendarActivity : ComponentActivity() {
                 incomingShareUri = uri
             }
         }
+        if (intent.hasExtra(EXTRA_OPEN_DATE)) {
+            val epochDay = intent.getLongExtra(EXTRA_OPEN_DATE, Long.MIN_VALUE)
+            if (epochDay != Long.MIN_VALUE) {
+                incomingOpenDate = LocalDate.ofEpochDay(epochDay)
+            }
+        }
+        if (intent.getBooleanExtra(EXTRA_QUICK_ADD, false)) {
+            incomingQuickAdd = true
+        }
     }
 }
 
@@ -124,6 +144,10 @@ class FsCalendarActivity : ComponentActivity() {
 fun FsCalendarScreen(
     incomingShareUri: Uri?,
     onConsumeShareUri: () -> Unit,
+    incomingOpenDate: LocalDate? = null,
+    onConsumeOpenDate: () -> Unit = {},
+    incomingQuickAdd: Boolean = false,
+    onConsumeQuickAdd: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -162,6 +186,21 @@ fun FsCalendarScreen(
             delay(30_000L)
             clockTick++
         }
+    }
+
+    // Handle deep-link from Home Screen Widget (day tap or "+" quick-add pill)
+    LaunchedEffect(incomingOpenDate) {
+        val d = incomingOpenDate ?: return@LaunchedEffect
+        onConsumeOpenDate()
+        selectedDate = d
+    }
+
+    LaunchedEffect(incomingQuickAdd) {
+        if (!incomingQuickAdd) return@LaunchedEffect
+        onConsumeQuickAdd()
+        editingEvent = null
+        editorDefaultHour = null
+        showEditor = true
     }
 
     // Automatically parse incoming Android Share-Sheet (ACTION_SEND) screenshot!

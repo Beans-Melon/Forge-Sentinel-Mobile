@@ -16,6 +16,11 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(72, "0.72", List.of(
+                    new Change("Improved", "Full-height FS Calendar Month View & Home Screen Widget redesign matching Material Dark Obsidian style: crisp hairline 5/6-week grid (S S M T W T F), Today circular highlight, continuous multi-day spanning event bars with full-color emojis, and stacked color-coded daily event pills."),
+                    new Change("Added", "Interactive < / > month navigation arrows, 1-tap Today reset on month title, rounded + Quick-Add pill, and per-day tap deep-linking directly on the FS Calendar Home Screen Widget."),
+                    new Change("Fixed", "External Google Calendar all-day multi-day events now map accurately in UTC so leave and flight spans never drift by +1 day in UTC+3.")
+            )),
             new Release(71, "0.71", List.of(
                     new Change("Added", "Google Calendar–style 6×7 Month Grid on FS Calendar widget with orange Today highlight, cyan event dots, and next-event countdown footer."),
                     new Change("Added", "FS All-in-One Hub Widget combining FS Calendar, FS Budgeting, and FS Notebook in one switchable widget with side-switch arrows, tappable tabs, and customizable widget order under Widget Settings."),

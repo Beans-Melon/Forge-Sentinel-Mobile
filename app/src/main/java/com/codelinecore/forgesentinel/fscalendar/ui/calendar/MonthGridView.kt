@@ -1,19 +1,21 @@
 package com.codelinecore.forgesentinel.fscalendar.ui.calendar
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +31,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +45,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.codelinecore.forgesentinel.fscalendar.data.local.FsEventEntity
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -48,6 +56,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val MONTH_BASE_PAGE = 500
+private val GridLineColor = Color(0xFF2A313D)
+private val TodayBadgeColor = Color(0xFFA8C7FA)
+private val AddPillBg = Color(0xFFA8C7FA)
+private val AddPillInk = Color(0xFF0B0D10)
+private val SurfaceCanvas = Color(0xFF14181F)
 
 @Composable
 fun MonthGridView(
@@ -58,10 +71,13 @@ fun MonthGridView(
     onEventClick: (FsEventEntity) -> Unit,
     onQuickAddForDate: (LocalDate) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now(zone) }
     val baseMonth = remember { YearMonth.from(today) }
     val targetOffset = ((selectedDate.year - baseMonth.year) * 12 + (selectedDate.monthValue - baseMonth.monthValue))
     val pagerState = rememberPagerState(initialPage = MONTH_BASE_PAGE + targetOffset, pageCount = { 1000 })
+
+    var dayPopupDate by remember { mutableStateOf<LocalDate?>(null) }
 
     LaunchedEffect(selectedDate.year, selectedDate.monthValue) {
         val desired = MONTH_BASE_PAGE + ((selectedDate.year - baseMonth.year) * 12 + (selectedDate.monthValue - baseMonth.monthValue))
@@ -71,50 +87,106 @@ fun MonthGridView(
     }
 
     val displayedMonth = baseMonth.plusMonths((pagerState.currentPage - MONTH_BASE_PAGE).toLong())
-    val monthFmt = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US) }
-    val dayHeaderFmt = remember { DateTimeFormatter.ofPattern("EEEE, dd MMM", Locale.US) }
+    val monthOnlyFmt = remember { DateTimeFormatter.ofPattern("MMMM", Locale.US) }
+    val monthYearFmt = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US) }
+    val dayHeaderFmt = remember { DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy", Locale.US) }
     val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.US) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Month Header + Weekday Row
+    val headerTitle = if (displayedMonth.year == today.year) {
+        displayedMonth.format(monthOnlyFmt)
+    } else {
+        displayedMonth.format(monthYearFmt)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SurfaceCanvas)
+    ) {
+        // Clean Material-Obsidian Month Header: "December   <   >   [ + ]"
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = displayedMonth.format(monthFmt).uppercase(Locale.US),
-                style = FsCalendarTheme.MonoBadge.copy(fontSize = 13.sp),
-                color = FsCalendarTheme.TextPrimary
+                text = headerTitle,
+                color = FsCalendarTheme.TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        onSelectDate(today)
+                        scope.launch { pagerState.animateScrollToPage(MONTH_BASE_PAGE) }
+                    }
             )
-            Text(
-                text = "Swipe ◀ ▶",
-                style = FsCalendarTheme.MonoTime,
-                color = FsCalendarTheme.TextSecondary
-            )
+            // Previous month chevron
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (pagerState.currentPage > 0) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("‹", color = FsCalendarTheme.TextSecondary, fontSize = 24.sp, fontWeight = FontWeight.Normal)
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            // Next month chevron
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        if (pagerState.currentPage < 999) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("›", color = FsCalendarTheme.TextSecondary, fontSize = 24.sp, fontWeight = FontWeight.Normal)
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            // Rounded "+" quick-add pill button
+            Box(
+                modifier = Modifier
+                    .width(50.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(AddPillBg)
+                    .clickable { onQuickAddForDate(selectedDate) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = AddPillInk, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+            }
         }
 
+        // Weekday Header Row (S S M T W T F)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(FsCalendarTheme.CardSurface)
-                .border(0.5.dp, FsCalendarTheme.GridBorder)
-                .padding(vertical = 6.dp)
+                .padding(bottom = 4.dp)
         ) {
-            listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT").forEach { dow ->
+            CalendarMonthLayout.WEEKDAY_LETTERS.forEach { letter ->
                 Text(
-                    text = dow,
-                    style = FsCalendarTheme.MonoTime,
+                    text = letter,
                     color = FsCalendarTheme.TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // Swipeable Full-Bleed Month Grid
+        HorizontalDivider(thickness = 0.75.dp, color = GridLineColor)
+
+        // Full-Height Swipeable Spanning Month Grid
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
@@ -122,160 +194,90 @@ fun MonthGridView(
                 .weight(1f)
         ) { page ->
             val ym = baseMonth.plusMonths((page - MONTH_BASE_PAGE).toLong())
-            val firstDay = ym.atDay(1)
-            val leadingOffset = firstDay.dayOfWeek.value % 7 // Sunday = 0
-            val gridStart = firstDay.minusDays(leadingOffset.toLong())
+            val monthGrid = remember(ym, events, zone) {
+                CalendarMonthLayout.buildMonthGrid(ym, events, zone)
+            }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                for (week in 0 until 6) {
-                    Row(
+                monthGrid.weeks.forEachIndexed { weekIdx, weekLayout ->
+                    if (weekIdx > 0) {
+                        HorizontalDivider(thickness = 0.75.dp, color = GridLineColor)
+                    }
+                    MonthWeekRow(
+                        weekLayout = weekLayout,
+                        displayedMonth = ym,
+                        today = today,
+                        selectedDate = selectedDate,
+                        onDayClick = { date ->
+                            onSelectDate(date)
+                            dayPopupDate = date
+                        },
+                        onEventClick = onEventClick,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                    ) {
-                        for (col in 0 until 7) {
-                            val cellDate = gridStart.plusDays((week * 7 + col).toLong())
-                            val inMonth = cellDate.month == ym.month
-                            val isToday = cellDate == today
-                            val isSelected = cellDate == selectedDate
-                            val dayEvents = FsCalendarTheme.eventsOnDate(events, cellDate, zone)
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxSize()
-                                    .background(
-                                        when {
-                                            isSelected -> FsCalendarTheme.SentinelCyan.copy(alpha = 0.12f)
-                                            inMonth -> FsCalendarTheme.BgObsidian
-                                            else -> FsCalendarTheme.CardSurface.copy(alpha = 0.45f)
-                                        }
-                                    )
-                                    .border(
-                                        width = if (isSelected) 1.dp else 0.5.dp,
-                                        color = if (isSelected) FsCalendarTheme.SentinelCyan else FsCalendarTheme.GridBorder
-                                    )
-                                    .clickable { onSelectDate(cellDate) }
-                                    .padding(horizontal = 2.dp, vertical = 3.dp)
-                            ) {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    // Date number
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isToday) FsCalendarTheme.CrimsonSignal else Color.Transparent),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = cellDate.dayOfMonth.toString(),
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = when {
-                                                isToday -> Color.White
-                                                inMonth -> FsCalendarTheme.TextPrimary
-                                                else -> FsCalendarTheme.SlateMuted
-                                            }
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.height(2.dp))
-
-                                    // Up to 2 spanning event bars + overflow pill
-                                    val visible = dayEvents.take(2)
-                                    visible.forEach { ev ->
-                                        val accent = FsCalendarTheme.accentForCategory(ev.category)
-                                        val evStartD = FsCalendarTheme.localDateOf(ev.startMillis, zone)
-                                        val evEndD = FsCalendarTheme.localDateOf((ev.endMillis - 1L).coerceAtLeast(ev.startMillis), zone)
-                                        val isStart = cellDate == evStartD
-                                        val isEnd = cellDate == evEndD
-                                        val shape = RoundedCornerShape(
-                                            topStart = if (isStart) 4.dp else 0.dp,
-                                            bottomStart = if (isStart) 4.dp else 0.dp,
-                                            topEnd = if (isEnd) 4.dp else 0.dp,
-                                            bottomEnd = if (isEnd) 4.dp else 0.dp
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 1.dp)
-                                                .clip(shape)
-                                                .background(accent.copy(alpha = 0.24f))
-                                                .padding(horizontal = 2.dp, vertical = 1.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isStart || col == 0) "${ev.emojiPrefix} ${ev.title}" else " ",
-                                                color = FsCalendarTheme.TextPrimary,
-                                                fontSize = 8.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Clip
-                                            )
-                                        }
-                                    }
-                                    if (dayEvents.size > 2) {
-                                        Text(
-                                            text = "+${dayEvents.size - 2} more",
-                                            style = FsCalendarTheme.MonoTime.copy(fontSize = 8.sp),
-                                            color = FsCalendarTheme.SentinelCyan,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
                 }
             }
         }
+    }
 
-        // Inline Day Agenda Drawer below Month Grid
-        val selectedDayEvents = remember(events, selectedDate) {
-            FsCalendarTheme.eventsOnDate(events, selectedDate, zone)
+    // Sleek Day Agenda Popup when user taps any date cell (keeps the month grid full-height & uncluttered)
+    dayPopupDate?.let { date ->
+        val dayEvents = remember(events, date, zone) {
+            FsCalendarTheme.eventsOnDate(events, date, zone)
         }
-        AnimatedVisibility(visible = true) {
+        Dialog(onDismissRequest = { dayPopupDate = null }) {
             Surface(
+                shape = RoundedCornerShape(18.dp),
                 color = FsCalendarTheme.CardSurface,
-                border = BorderStroke(1.dp, FsCalendarTheme.GridBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 210.dp)
+                border = BorderStroke(1.dp, GridLineColor),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = selectedDate.format(dayHeaderFmt).uppercase(Locale.US),
-                            style = FsCalendarTheme.MonoBadge,
-                            color = FsCalendarTheme.SentinelCyan
+                            text = date.format(dayHeaderFmt),
+                            color = FsCalendarTheme.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        TextButton(onClick = { onQuickAddForDate(selectedDate) }) {
-                            Text("+ Add", color = FsCalendarTheme.SentinelCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        TextButton(
+                            onClick = {
+                                dayPopupDate = null
+                                onQuickAddForDate(date)
+                            }
+                        ) {
+                            Text("+ Add", color = TodayBadgeColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    HorizontalDivider(color = FsCalendarTheme.GridBorder)
-                    if (selectedDayEvents.isEmpty()) {
+                    HorizontalDivider(color = GridLineColor)
+                    if (dayEvents.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 18.dp),
+                                .padding(vertical = 24.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No events scheduled • Tap + Add to create one",
+                                text = "No events scheduled • Tap + Add",
                                 color = FsCalendarTheme.TextSecondary,
-                                fontSize = 12.sp
+                                fontSize = 13.sp
                             )
                         }
                     } else {
                         LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(top = 6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .padding(top = 10.dp)
+                                .heightIn(max = 320.dp)
                         ) {
-                            items(selectedDayEvents, key = { it.id }) { ev ->
-                                val accent = FsCalendarTheme.accentForCategory(ev.category)
+                            items(dayEvents, key = { it.id }) { ev ->
+                                val (bgArgb, fgArgb) = CalendarMonthLayout.pillColorsForEvent(ev)
                                 val timeStr = if (ev.isAllDay) "ALL DAY" else {
                                     "${Instant.ofEpochMilli(ev.startMillis).atZone(zone).format(timeFmt)}–${Instant.ofEpochMilli(ev.endMillis).atZone(zone).format(timeFmt)}"
                                 }
@@ -284,12 +286,22 @@ fun MonthGridView(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(FsCalendarTheme.BgObsidian)
-                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                        .clickable { onEventClick(ev) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .border(1.dp, Color(bgArgb).copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            dayPopupDate = null
+                                            onEventClick(ev)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(ev.emojiPrefix, fontSize = 16.sp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(bgArgb))
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(ev.emojiPrefix, fontSize = 15.sp)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -301,18 +313,158 @@ fun MonthGridView(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         if (ev.location.isNotBlank()) {
-                                            Text(ev.location, color = FsCalendarTheme.TextSecondary, fontSize = 11.sp, maxLines = 1)
+                                            Text(
+                                                text = ev.location,
+                                                color = FsCalendarTheme.TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = timeStr,
                                         style = FsCalendarTheme.MonoTime,
-                                        color = accent
+                                        color = Color(bgArgb)
                                     )
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthWeekRow(
+    weekLayout: CalendarMonthLayout.WeekRowLayout,
+    displayedMonth: YearMonth,
+    today: LocalDate,
+    selectedDate: LocalDate,
+    onDayClick: (LocalDate) -> Unit,
+    onEventClick: (FsEventEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val colWidth = maxWidth / 7
+        val rowHeight = maxHeight
+        val dateHeaderHeight = 22.dp
+        val laneHeight = 16.dp
+        val laneGap = 2.dp
+        val laneStep = laneHeight + laneGap
+        val availableForLanes = (rowHeight - dateHeaderHeight - 2.dp).coerceAtLeast(0.dp)
+        val maxLanes = (availableForLanes / laneStep).toInt().coerceIn(1, 6)
+
+        // Layer 1: 7 day columns with crisp vertical grid borders & date numbers
+        Row(modifier = Modifier.fillMaxSize()) {
+            weekLayout.days.forEachIndexed { colIdx, cellDate ->
+                val inMonth = cellDate.month == displayedMonth.month
+                val isToday = cellDate == today
+                val isSelected = cellDate == selectedDate && !isToday
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(
+                            if (isSelected) Color(0xFF1E2633) else Color.Transparent
+                        )
+                        .clickable { onDayClick(cellDate) }
+                ) {
+                    // Right vertical grid divider
+                    if (colIdx < 6) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(0.75.dp)
+                                .fillMaxHeight()
+                                .background(GridLineColor)
+                        )
+                    }
+
+                    // Centered Day Number at top of cell
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 2.dp)
+                            .size(19.dp)
+                            .clip(CircleShape)
+                            .background(if (isToday) TodayBadgeColor else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cellDate.dayOfMonth.toString(),
+                            fontSize = 11.sp,
+                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                isToday -> AddPillInk
+                                inMonth -> FsCalendarTheme.TextPrimary
+                                else -> FsCalendarTheme.SlateMuted
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Layer 2: Continuous Multi-Day Spanning Event Bars & Stacked Daily Pills
+        val visibleSpans = weekLayout.spans.filter { it.lane < maxLanes }
+        visibleSpans.forEach { span ->
+            val leftInset = if (span.continuesLeft) 0.dp else 1.5.dp
+            val rightInset = if (span.continuesRight) 0.dp else 1.5.dp
+            val barWidth = (colWidth * span.spanCols - leftInset - rightInset).coerceAtLeast(10.dp)
+            val xOffset = colWidth * span.startCol + leftInset
+            val yOffset = dateHeaderHeight + laneStep * span.lane
+
+            val pillShape = RoundedCornerShape(
+                topStart = if (span.continuesLeft) 0.dp else 4.dp,
+                bottomStart = if (span.continuesLeft) 0.dp else 4.dp,
+                topEnd = if (span.continuesRight) 0.dp else 4.dp,
+                bottomEnd = if (span.continuesRight) 0.dp else 4.dp
+            )
+
+            Box(
+                modifier = Modifier
+                    .offset(x = xOffset, y = yOffset)
+                    .width(barWidth)
+                    .height(laneHeight)
+                    .clip(pillShape)
+                    .background(Color(span.pillColorArgb))
+                    .clickable { onEventClick(span.event) }
+                    .padding(horizontal = 3.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = span.displayLabel,
+                    color = Color(span.textColorArgb),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip
+                )
+            }
+        }
+
+        // Layer 3: Overflow "+N" indicator per column if hidden events exist
+        for (col in 0 until 7) {
+            val shownInCol = visibleSpans.count { col in it.startCol..it.endCol }
+            val hidden = weekLayout.totalEventsPerCol[col] - shownInCol
+            if (hidden > 0) {
+                val yOverflow = dateHeaderHeight + laneStep * maxLanes
+                if (yOverflow + 10.dp <= rowHeight) {
+                    Text(
+                        text = "+$hidden",
+                        color = FsCalendarTheme.TextSecondary,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .offset(x = colWidth * col + 3.dp, y = yOverflow - 1.dp)
+                    )
                 }
             }
         }
