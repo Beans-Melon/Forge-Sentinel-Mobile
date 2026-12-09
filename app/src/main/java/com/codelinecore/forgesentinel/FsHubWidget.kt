@@ -18,6 +18,7 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.LinearProgressIndicator
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
@@ -78,6 +79,7 @@ class FsHubWidget : GlanceAppWidget() {
     }
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val order = WidgetAppearancePrefs.getHubOrder(context)
@@ -143,9 +145,10 @@ class FsHubWidget : GlanceAppWidget() {
                         .cornerRadius(17.dp)
                         .padding(10.dp)
                 ) {
+                    val navigationHeight = 28.dp
                     // Side-switch navigation header: ‹  [Tab1] [Tab2] [Tab3]  ›
                     Row(
-                        modifier = GlanceModifier.fillMaxWidth(),
+                        modifier = GlanceModifier.fillMaxWidth().height(navigationHeight),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -242,13 +245,13 @@ class FsHubWidget : GlanceAppWidget() {
                         WidgetAppearancePrefs.WIDGET_CALENDAR -> {
                             val calMonthOffset = prefs[KEY_CAL_MONTH_OFFSET] ?: 0
                             val hubSize = LocalSize.current
-                            val calGridWidth = (hubSize.width - 22.dp).coerceAtLeast(160.dp)
-                            val calGridHeight = (hubSize.height - 92.dp).coerceAtLeast(130.dp)
                             FsSpanningCalendarWidgetBody(
-                                context = context,
                                 data = calData,
                                 monthOffset = calMonthOffset,
-                                gridSizeDp = DpSize(calGridWidth, calGridHeight),
+                                contentSize = DpSize(
+                                    hubSize.width - 22.dp,
+                                    hubSize.height - 22.dp - navigationHeight - 6.dp
+                                ),
                                 onPrevMonth = actionRunCallback<FsHubCalMonthAction>(
                                     actionParametersOf(PARAM_CAL_DELTA to -1)
                                 ),
