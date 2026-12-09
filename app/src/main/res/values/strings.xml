@@ -10,8 +10,10 @@
     <string name="widget_calendar_desc">Google Calendar-style month grid, event dots, next event countdown, and live status.</string>
 
     <string name="widget_hub_label">FS All-in-One Hub Widget</string>
-    <string name="widget_hub_desc">All Forge Sentinel widgets (Calendar, Budget, Notebook) in one switchable widget. Rearrange order in Settings.</string>
+    <string name="widget_hub_desc">All Forge Sentinel widgets (Calendar, Budget, Notebook, Bible) in one switchable widget. Rearrange order in Settings.</string>
 
     <string name="accessibility_uninstaller_label">FS Uninstaller Auto-Tap</string>
     <string name="accessibility_uninstaller_desc">Automatically confirms system uninstall dialogs ONLY during an active FS Uninstaller batch session for 1-click hands-free uninstallation.</string>
+    <string name="widget_bible_label">FS Bible Widget</string>
+    <string name="widget_bible_desc">Read the daily verse from FS Bible.</string>
 </resources>
