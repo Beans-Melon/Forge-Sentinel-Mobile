@@ -124,6 +124,7 @@ final class WidgetStyleDialog {
     private static String widgetDisplayName(String key) {
         if (WidgetAppearancePrefs.WIDGET_CALENDAR.equals(key)) return "FS Calendar";
         if (WidgetAppearancePrefs.WIDGET_BUDGET.equals(key)) return "FS Budgeting";
+        if (WidgetAppearancePrefs.WIDGET_BIBLE.equals(key)) return "FS Bible";
         return "FS Notebook";
     }
 

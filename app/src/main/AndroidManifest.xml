@@ -94,6 +94,8 @@
             android:name=".PasswordManagerActivity"
             android:exported="false" />
 
+        <activity android:name=".FsHubPagerActivity" android:exported="false" />
+
         <activity
             android:name=".HolyBibleActivity"
             android:exported="false" />
@@ -311,6 +313,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/fs_hub_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".FsBibleWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_bible_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fs_bible_widget_info" />
         </receiver>
 
         <provider
