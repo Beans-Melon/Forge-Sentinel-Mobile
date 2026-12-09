@@ -28,6 +28,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -59,12 +60,19 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
     private int currentChapter = 1;
     private int pendingScrollVerse = 0;
 
-    private LinearLayout rootLayout;
+    private FrameLayout rootLayout;
+    private LinearLayout topChrome;
     private LinearLayout topBar;
     private LinearLayout contentContainer;
+    private LinearLayout bottomChrome;
     private LinearLayout bottomBar;
     private ScrollView readerScroll;
     private LinearLayout readerColumn;
+    private int insetTopPx = 0;
+    private int insetBottomPx = 0;
+    private int insetLeftPx = 0;
+    private int insetRightPx = 0;
+    private float currentRollFraction = 0f; // 0 = fully visible, 1 = rolled away
 
     private TextView bookChapterBtn;
     private TextView transBtn;
@@ -147,35 +155,35 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
         int t = engine.getTheme();
         if (t == BibleEngine.THEME_SEPIA) return 0xFFF4ECD8;
         if (t == BibleEngine.THEME_LIGHT) return 0xFFFAFAFA;
-        return 0xFF000000;
+        return 0xFF0B0D10;
     }
 
     private int cardBgColor() {
         int t = engine.getTheme();
         if (t == BibleEngine.THEME_SEPIA) return 0xFFEAE0C8;
         if (t == BibleEngine.THEME_LIGHT) return 0xFFFFFFFF;
-        return 0xFF0F1117;
+        return 0xFF14181F;
     }
 
     private int strokeColor() {
         int t = engine.getTheme();
         if (t == BibleEngine.THEME_SEPIA) return 0xFFD5C7A7;
         if (t == BibleEngine.THEME_LIGHT) return 0xFFE2E8F0;
-        return 0xFF1F2937;
+        return 0xFF2A313D;
     }
 
     private int textPrimary() {
         int t = engine.getTheme();
         if (t == BibleEngine.THEME_SEPIA) return 0xFF3E2E1E;
         if (t == BibleEngine.THEME_LIGHT) return 0xFF111827;
-        return 0xFFF3F4F6;
+        return 0xFFF5F7FA;
     }
 
     private int textMuted() {
         int t = engine.getTheme();
         if (t == BibleEngine.THEME_SEPIA) return 0xFF7A6652;
         if (t == BibleEngine.THEME_LIGHT) return 0xFF6B7280;
-        return 0xFF9CA3AF;
+        return 0xFF94A3B8;
     }
 
     private int accentColor() {
@@ -186,17 +194,31 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
         return 0xFFFBBF24;
     }
 
-    // --- UI Shell ---
+    // --- UI Shell (Edge-to-Edge Samsung Safe Insets + Auto-Rolling Top & Bottom Chrome) ---
 
     private void buildShell() {
-        rootLayout = new LinearLayout(this);
-        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+
+        rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(bgColor());
+
+        // Main full-bleed content container behind the floating top/bottom chrome
+        contentContainer = new LinearLayout(this);
+        contentContainer.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.addView(contentContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Top Chrome (extends cleanly below status bar / camera cutout & rolls UP on scroll down)
+        topChrome = new LinearLayout(this);
+        topChrome.setOrientation(LinearLayout.VERTICAL);
+        topChrome.setBackgroundColor(cardBgColor());
+        topChrome.setElevation(dp(4));
 
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(10), dp(10), dp(10), dp(10));
+        topBar.setPadding(dp(10), dp(12), dp(10), dp(10));
         topBar.setBackgroundColor(cardBgColor());
 
         TextView backBtn = pillButton("←", textPrimary(), cardBgColor(), strokeColor());
@@ -222,35 +244,117 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
         settingsBtn.setOnClickListener(v -> showReaderSettingsDialog());
         topBar.addView(settingsBtn, lpWrap(0, 0));
 
-        rootLayout.addView(topBar, new LinearLayout.LayoutParams(
+        topChrome.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         View dividerTop = new View(this);
         dividerTop.setBackgroundColor(strokeColor());
-        rootLayout.addView(dividerTop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        topChrome.addView(dividerTop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
-        contentContainer = new LinearLayout(this);
-        contentContainer.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.addView(contentContainer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        rootLayout.addView(topChrome, topLp);
+
+        // Bottom Chrome (extends cleanly ABOVE Samsung nav/gesture bar & rolls DOWN on scroll down)
+        bottomChrome = new LinearLayout(this);
+        bottomChrome.setOrientation(LinearLayout.VERTICAL);
+        bottomChrome.setBackgroundColor(cardBgColor());
+        bottomChrome.setElevation(dp(4));
 
         View dividerBot = new View(this);
         dividerBot.setBackgroundColor(strokeColor());
-        rootLayout.addView(dividerBot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        bottomChrome.addView(dividerBot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setBackgroundColor(cardBgColor());
-        bottomBar.setPadding(dp(4), dp(6), dp(4), dp(8));
-        rootLayout.addView(bottomBar, new LinearLayout.LayoutParams(
+        bottomBar.setPadding(dp(6), dp(8), dp(6), dp(10));
+        bottomChrome.addView(bottomBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        rootLayout.addView(bottomChrome, botLp);
+
+        // Apply Android 11+ (API 30+) WindowInsets so Samsung Ultra status bar & gesture/3-button bar NEVER overlap buttons
+        rootLayout.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars()
+                            | android.view.WindowInsets.Type.displayCutout());
+            insetTopPx = bars.top;
+            insetBottomPx = bars.bottom;
+            insetLeftPx = bars.left;
+            insetRightPx = bars.right;
+            applyChromeInsets();
+            return insets;
+        });
+
         setContentView(rootLayout);
+        rootLayout.requestApplyInsets();
+    }
+
+    private void applyChromeInsets() {
+        if (topChrome != null) {
+            topChrome.setPadding(insetLeftPx, insetTopPx + dp(4), insetRightPx, 0);
+        }
+        if (bottomChrome != null) {
+            bottomChrome.setPadding(insetLeftPx, 0, insetRightPx, insetBottomPx + dp(6));
+        }
+        if (readerColumn != null) {
+            topChrome.post(this::syncReaderClearancePadding);
+        }
+    }
+
+    private void syncReaderClearancePadding() {
+        if (readerColumn == null) return;
+        int topPad = Math.max(dp(68) + insetTopPx, topChrome != null ? topChrome.getHeight() + dp(10) : dp(72));
+        int botPad = Math.max(dp(64) + insetBottomPx, bottomChrome != null ? bottomChrome.getHeight() + dp(18) : dp(72));
+        readerColumn.setPadding(dp(14) + insetLeftPx, topPad, dp(14) + insetRightPx, botPad);
+    }
+
+    private void applyChromeRoll(float fraction) {
+        currentRollFraction = Math.max(0f, Math.min(1f, fraction));
+        if (topChrome != null && topChrome.getHeight() > 0) {
+            topChrome.setTranslationY(-topChrome.getHeight() * currentRollFraction);
+        }
+        if (bottomChrome != null && bottomChrome.getHeight() > 0) {
+            bottomChrome.setTranslationY(bottomChrome.getHeight() * currentRollFraction);
+        }
+    }
+
+    private void showChromeBarsAnimated() {
+        currentRollFraction = 0f;
+        if (topChrome != null) {
+            topChrome.animate().translationY(0f).setDuration(220L).start();
+        }
+        if (bottomChrome != null) {
+            bottomChrome.animate().translationY(0f).setDuration(220L).start();
+        }
+    }
+
+    private void attachScrollChromeAutoHide(ScrollView scroll) {
+        final float rollDistancePx = Math.max(1f, dp(140));
+        scroll.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            int dy = scrollY - oldScrollY;
+            if (scrollY <= dp(12)) {
+                applyChromeRoll(0f);
+                return;
+            }
+            if (dy > 0) {
+                // Scrolling down -> smoothly roll top bar UP and bottom bar DOWN
+                applyChromeRoll(currentRollFraction + (dy / rollDistancePx));
+            } else if (dy < 0) {
+                // Scrolling up -> smoothly roll top bar DOWN and bottom bar UP
+                applyChromeRoll(currentRollFraction + (dy / (rollDistancePx * 0.7f)));
+            }
+        });
     }
 
     private void refreshChromeColors() {
         rootLayout.setBackgroundColor(bgColor());
+        topChrome.setBackgroundColor(cardBgColor());
         topBar.setBackgroundColor(cardBgColor());
+        bottomChrome.setBackgroundColor(cardBgColor());
         bottomBar.setBackgroundColor(cardBgColor());
         bookChapterBtn.setText(BibleEngine.BOOK_NAMES[currentBook] + " " + currentChapter + " ▾");
         stylePill(bookChapterBtn, textPrimary(), bgColor(), strokeColor());
@@ -294,16 +398,23 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
     }
 
     private void renderCurrentTab() {
+        showChromeBarsAnimated();
         refreshChromeColors();
         contentContainer.removeAllViews();
         if (currentTab == Tab.READ) {
+            contentContainer.setPadding(0, 0, 0, 0);
             renderReadTab();
-        } else if (currentTab == Tab.SEARCH) {
-            renderSearchTab();
-        } else if (currentTab == Tab.SAVED) {
-            renderSavedTab();
         } else {
-            renderPlansTab();
+            int topPad = Math.max(dp(64) + insetTopPx, topChrome != null ? topChrome.getHeight() : dp(64));
+            int botPad = Math.max(dp(56) + insetBottomPx, bottomChrome != null ? bottomChrome.getHeight() : dp(56));
+            contentContainer.setPadding(insetLeftPx, topPad, insetRightPx, botPad);
+            if (currentTab == Tab.SEARCH) {
+                renderSearchTab();
+            } else if (currentTab == Tab.SAVED) {
+                renderSavedTab();
+            } else {
+                renderPlansTab();
+            }
         }
     }
 
@@ -314,10 +425,14 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
         readerScroll.setFillViewport(true);
         readerColumn = new LinearLayout(this);
         readerColumn.setOrientation(LinearLayout.VERTICAL);
-        readerColumn.setPadding(dp(14), dp(12), dp(14), dp(24));
+        syncReaderClearancePadding();
         readerScroll.addView(readerColumn);
+        attachScrollChromeAutoHide(readerScroll);
         contentContainer.addView(readerScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (topChrome != null) {
+            topChrome.post(this::syncReaderClearancePadding);
+        }
 
         TextView loading = new TextView(this);
         loading.setText("Loading " + BibleEngine.BOOK_NAMES[currentBook] + " " + currentChapter + "…");

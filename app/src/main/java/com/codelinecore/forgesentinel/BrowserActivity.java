@@ -60,6 +60,12 @@ public class BrowserActivity extends Activity {
     private Button redirectBtn;
     private Button privateBtn;
     private Button mediaBtn;
+    private LinearLayout browserMenuDrawer;
+    private LinearLayout topChromeContainer;
+    private boolean topChromeRolledUp = false;
+    private int insetTopPx = 0;
+    private int insetLeftPx = 0;
+    private int insetRightPx = 0;
 
     private String allowedHost = "";
     private boolean shieldEnabled = true;
@@ -73,9 +79,13 @@ public class BrowserActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
-        LinearLayout root = UiTheme.vertical(this);
-        root.setBackgroundColor(UiTheme.BG);
-        UiTheme.insetRoot(root, 10, 8, 10);
+        android.widget.FrameLayout rootFrame = new android.widget.FrameLayout(this);
+        rootFrame.setBackgroundColor(UiTheme.BG);
+
+        topChromeContainer = UiTheme.vertical(this);
+        topChromeContainer.setBackgroundColor(UiTheme.BG);
+        topChromeContainer.setElevation(UiTheme.dp(this, 6));
+        LinearLayout root = topChromeContainer;
 
         // Top Navigation & Feature Bar
         HorizontalScrollView navScroll = new HorizontalScrollView(this);
@@ -105,8 +115,10 @@ public class BrowserActivity extends Activity {
         redirectBtn = UiTheme.compactButton(this, "No-Redirect: ON", this::toggleRedirectGuard);
         privateBtn = UiTheme.compactButton(this, "Private: OFF", this::togglePrivateMode);
         mediaBtn = UiTheme.compactButton(this, "Media (0)", this::showDetectedMediaDialog);
+        Button menuToggleBtn = UiTheme.compactButton(this, "☰ Menu", this::toggleBrowserMenuDrawer);
+        Button settingsBtn = UiTheme.compactButton(this, "⚙ Settings", this::showBrowserUiSettingsDialog);
 
-        Button[] navBtns = {closeBtn, homeBtn, backBtn, fwdBtn, reloadBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn};
+        Button[] navBtns = {closeBtn, homeBtn, backBtn, fwdBtn, reloadBtn, menuToggleBtn, shieldBtn, redirectBtn, privateBtn, mediaBtn, settingsBtn};
         for (int i = 0; i < navBtns.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -153,17 +165,21 @@ public class BrowserActivity extends Activity {
         addrRow.addView(goBtn, gLp);
         UiTheme.add(this, root, addrRow, 6);
 
-        UiTheme.add(this, root, UiTheme.row2(this,
-                UiTheme.compactButton(this, "Save bookmark", this::saveBookmark),
-                UiTheme.compactButton(this, "Saved bookmarks", this::showBookmarks)), 4);
+        // Collapsible Browser Menu Drawer (toggled via single "☰ Menu" button in the top bar)
+        browserMenuDrawer = UiTheme.card(this);
+        browserMenuDrawer.setVisibility(View.GONE);
+
+        UiTheme.add(this, browserMenuDrawer, UiTheme.row2(this,
+                UiTheme.compactButton(this, "Save bookmark", () -> { collapseBrowserMenuDrawer(); saveBookmark(); }),
+                UiTheme.compactButton(this, "Saved bookmarks", () -> { collapseBrowserMenuDrawer(); showBookmarks(); })), 6);
 
         LinearLayout workspace = UiTheme.horizontal(this);
         Button[] workspaceButtons = {
                 UiTheme.compactButton(this, "FS TUBE",
-                        () -> startActivity(new Intent(this, FsTubeActivity.class))),
+                        () -> { collapseBrowserMenuDrawer(); startActivity(new Intent(this, FsTubeActivity.class)); }),
                 UiTheme.compactButton(this, "AI Companion",
-                        () -> webBrainCompanion.open(webView, privateMode)),
-                UiTheme.compactButton(this, "Downloads", this::showDownloadHistoryDialog)
+                        () -> { collapseBrowserMenuDrawer(); webBrainCompanion.open(webView, privateMode); }),
+                UiTheme.compactButton(this, "Downloads", () -> { collapseBrowserMenuDrawer(); showDownloadHistoryDialog(); })
         };
         for (Button action : workspaceButtons) {
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(
@@ -171,19 +187,21 @@ public class BrowserActivity extends Activity {
             if (workspace.getChildCount() > 0) cell.leftMargin = UiTheme.dp(this, 6);
             workspace.addView(action, cell);
         }
-        UiTheme.add(this, root, workspace, 6);
+        UiTheme.add(this, browserMenuDrawer, workspace, 6);
 
-        // Quick Bookmarks Strip
+        // Quick Bookmarks Strip inside Drawer
         HorizontalScrollView bmScroll = new HorizontalScrollView(this);
         bmScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout bmRow = UiTheme.horizontal(this);
-        Button searchTab = UiTheme.primaryButton(this, "Forge Sentinel Search", this::loadFsHome);
+        Button searchTab = UiTheme.primaryButton(this, "Forge Sentinel Search", () -> { collapseBrowserMenuDrawer(); loadFsHome(); });
         bmRow.addView(searchTab);
         addBookmarkChip(bmRow, "Google", "https://www.google.com");
         addBookmarkChip(bmRow, "GitHub", "https://github.com");
         addBookmarkChip(bmRow, "Forge Sentinel", "https://forge-sentinel.vlmilan24.workers.dev/");
         bmScroll.addView(bmRow);
-        UiTheme.add(this, root, bmScroll, 6);
+        UiTheme.add(this, browserMenuDrawer, bmScroll, 0);
+
+        UiTheme.add(this, root, browserMenuDrawer, 6);
 
         pageProgress = UiTheme.meter(this);
         pageProgress.setVisibility(View.GONE);
@@ -333,11 +351,64 @@ public class BrowserActivity extends Activity {
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
                 promptSave32Segment(url, URLUtil.guessFileName(url, contentDisposition, mimeType), mimeType));
 
-        LinearLayout.LayoutParams wvLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(webView, wvLp);
+        // Smooth roll-up of top panel when scrolling down the page
+        final int scrollThresholdPx = UiTheme.dp(this, 10);
+        final int minScrollPx = UiTheme.dp(this, 36);
+        webView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            int dy = scrollY - oldScrollY;
+            if (scrollY <= UiTheme.dp(this, 4)) {
+                if (topChromeRolledUp) rollTopPanelDown();
+                return;
+            }
+            if (dy > scrollThresholdPx && scrollY > minScrollPx && !topChromeRolledUp) {
+                rollTopPanelUp();
+            }
+        });
 
-        setContentView(root);
+        // Double-tap anywhere on screen smoothly rolls the top panel out from the top
+        final android.view.GestureDetector doubleTapDetector = new android.view.GestureDetector(
+                this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDoubleTap(android.view.MotionEvent e) {
+                        if (topChromeRolledUp) {
+                            rollTopPanelDown();
+                        }
+                        return false;
+                    }
+                });
+        webView.setOnTouchListener((v, event) -> {
+            doubleTapDetector.onTouchEvent(event);
+            return false;
+        });
+
+        // Assemble FrameLayout: WebView full-bleed + floating Top Chrome Container
+        android.widget.FrameLayout.LayoutParams wvLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT);
+        rootFrame.addView(webView, wvLp);
+
+        android.widget.FrameLayout.LayoutParams topLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP);
+        rootFrame.addView(topChromeContainer, topLp);
+
+        rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars()
+                            | android.view.WindowInsets.Type.displayCutout());
+            insetTopPx = bars.top;
+            insetLeftPx = bars.left;
+            insetRightPx = bars.right;
+            applyTopChromeOffset();
+            return insets;
+        });
+
+        setContentView(rootFrame);
+        rootFrame.requestApplyInsets();
+        applyTopChromeOffset();
+
         String initialUrl = getIntent() != null ? getIntent().getStringExtra(EXTRA_OPEN_URL) : null;
         if (initialUrl != null && !initialUrl.trim().isEmpty()) {
             navigateTo(initialUrl.trim(), false);
@@ -346,44 +417,217 @@ public class BrowserActivity extends Activity {
         }
     }
 
+    private int getTopPanelOffsetDp() {
+        return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getInt("top_panel_offset_dp", 6);
+    }
+
+    private void applyTopChromeOffset() {
+        if (topChromeContainer == null) return;
+        int padH = UiTheme.dp(this, 10);
+        int topPad = insetTopPx + UiTheme.dp(this, getTopPanelOffsetDp());
+        topChromeContainer.setPadding(padH + insetLeftPx, topPad, padH + insetRightPx, UiTheme.dp(this, 4));
+    }
+
+    private void rollTopPanelUp() {
+        if (topChromeContainer == null || topChromeRolledUp) return;
+        collapseBrowserMenuDrawer();
+        topChromeRolledUp = true;
+        int h = topChromeContainer.getHeight();
+        if (h <= 0) h = UiTheme.dp(this, 110);
+        topChromeContainer.animate()
+                .translationY(-h)
+                .alpha(0f)
+                .setDuration(260L)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
+    }
+
+    private void rollTopPanelDown() {
+        if (topChromeContainer == null) return;
+        topChromeRolledUp = false;
+        topChromeContainer.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(260L)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
+    }
+
     private void loadFsHome() {
         allowedHost = "";
         if (urlInput != null) urlInput.setText("");
         webView.loadDataWithBaseURL(FS_HOME_URL, buildFsHomeHtml(), "text/html", "UTF-8", FS_HOME_URL);
     }
 
+    private void toggleBrowserMenuDrawer() {
+        if (browserMenuDrawer == null) return;
+        boolean show = browserMenuDrawer.getVisibility() != View.VISIBLE;
+        if (show) {
+            browserMenuDrawer.setVisibility(View.VISIBLE);
+            browserMenuDrawer.setAlpha(0f);
+            browserMenuDrawer.setTranslationY(-UiTheme.dp(this, 10));
+            browserMenuDrawer.animate().alpha(1f).translationY(0f).setDuration(200L).start();
+        } else {
+            collapseBrowserMenuDrawer();
+        }
+    }
+
+    private void collapseBrowserMenuDrawer() {
+        if (browserMenuDrawer == null || browserMenuDrawer.getVisibility() != View.VISIBLE) return;
+        browserMenuDrawer.animate()
+                .alpha(0f)
+                .translationY(-UiTheme.dp(this, 8))
+                .setDuration(150L)
+                .withEndAction(() -> browserMenuDrawer.setVisibility(View.GONE))
+                .start();
+    }
+
+    private int getQuickPanelBottomOffsetDp() {
+        return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getInt("quick_panel_bottom_offset_dp", 16);
+    }
+
+    private boolean isQuickPanelDefaultExpanded() {
+        return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getBoolean("quick_panel_default_expanded", false);
+    }
+
+    private void showBrowserUiSettingsDialog() {
+        android.content.SharedPreferences prefs = getSharedPreferences("fs_browser_ui", MODE_PRIVATE);
+        final int[] topOffsetDp = {getTopPanelOffsetDp()};
+        final int[] bottomOffsetDp = {getQuickPanelBottomOffsetDp()};
+        final boolean[] startExpanded = {isQuickPanelDefaultExpanded()};
+
+        LinearLayout box = UiTheme.vertical(this);
+        box.setBackgroundColor(UiTheme.CARD);
+        int pad = UiTheme.dp(this, 16);
+        box.setPadding(pad, pad, pad, pad);
+
+        UiTheme.add(this, box, UiTheme.text(this, "FS BROWSER UI CUSTOMIZATION", 13, UiTheme.ORANGE, true), 4);
+        UiTheme.add(this, box, UiTheme.text(this,
+                "Customize top & bottom panel offsets to avoid any button clashes with system status or navigation bars. Scroll down to roll up the top bar; double-tap the screen to roll it back out.",
+                11, UiTheme.TEXT_MUTED, false), 12);
+
+        // Top Panel Offset Adjustment
+        LinearLayout topOffHdr = UiTheme.horizontal(this);
+        topOffHdr.addView(UiTheme.text(this, "Top Panel Offset Adjustment", 12, UiTheme.TEXT_PRIMARY, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView topOffBadge = UiTheme.badge(this, topOffsetDp[0] + " dp", UiTheme.ORANGE);
+        topOffHdr.addView(topOffBadge);
+        UiTheme.add(this, box, topOffHdr, 6);
+
+        android.widget.SeekBar topSb = new android.widget.SeekBar(this);
+        topSb.setMax(80);
+        topSb.setProgress(topOffsetDp[0]);
+        topSb.setProgressTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        topSb.setThumbTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        topSb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
+                topOffsetDp[0] = progress;
+                UiTheme.updateBadge(BrowserActivity.this, topOffBadge, progress + " dp", UiTheme.ORANGE);
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar seekBar) {}
+        });
+        UiTheme.add(this, box, topSb, 12);
+
+        // Bottom Panel Offset Adjustment
+        LinearLayout offHdr = UiTheme.horizontal(this);
+        offHdr.addView(UiTheme.text(this, "Bottom Panel Offset Distance", 12, UiTheme.TEXT_PRIMARY, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView offBadge = UiTheme.badge(this, bottomOffsetDp[0] + " dp", UiTheme.ORANGE);
+        offHdr.addView(offBadge);
+        UiTheme.add(this, box, offHdr, 6);
+
+        android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        sb.setMax(120);
+        sb.setProgress(bottomOffsetDp[0]);
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
+                bottomOffsetDp[0] = progress;
+                UiTheme.updateBadge(BrowserActivity.this, offBadge, progress + " dp", UiTheme.ORANGE);
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar seekBar) {}
+        });
+        UiTheme.add(this, box, sb, 12);
+
+        android.widget.CheckBox expandCb = new android.widget.CheckBox(this);
+        expandCb.setText("Start with Quick Panel rolled up (expanded)");
+        expandCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        expandCb.setTextSize(12f);
+        expandCb.setButtonTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        expandCb.setChecked(startExpanded[0]);
+        expandCb.setOnCheckedChangeListener((v, checked) -> startExpanded[0] = checked);
+        UiTheme.add(this, box, expandCb, 4);
+
+        new AlertDialog.Builder(this)
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save & Apply", (d, w) -> {
+                    prefs.edit()
+                            .putInt("top_panel_offset_dp", topOffsetDp[0])
+                            .putInt("quick_panel_bottom_offset_dp", bottomOffsetDp[0])
+                            .putBoolean("quick_panel_default_expanded", startExpanded[0])
+                            .apply();
+                    applyTopChromeOffset();
+                    String cur = webView != null ? webView.getUrl() : null;
+                    if (cur == null || cur.startsWith("fs://") || "about:blank".equals(cur)) {
+                        loadFsHome();
+                    }
+                    Toast.makeText(this, "Saved offsets (Top: " + topOffsetDp[0] + "dp, Bottom: " + bottomOffsetDp[0] + "dp)", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
     private String buildFsHomeHtml() {
         List<DownloadHistory.Entry> recent = DownloadHistory.list(this);
         StringBuilder dlRows = new StringBuilder();
-        int max = Math.min(4, recent.size());
+        int max = Math.min(3, recent.size());
         if (max == 0) {
-            dlRows.append("<div class='muted'>No downloads yet. Any download link or magnet opens in 32-Segment Download Manager.</div>");
+            dlRows.append("<div class='muted'>No downloads yet. Any download or magnet opens in 32-Segment Manager.</div>");
         } else {
             for (int i = 0; i < max; i++) {
                 DownloadHistory.Entry e = recent.get(i);
                 dlRows.append("<div class='item'><b>").append(escapeHtml(e.fileName))
-                        .append("</b><br/><span class='muted'>").append(escapeHtml(e.summary)).append("</span></div>");
+                        .append("</b> · <span class='muted'>").append(escapeHtml(e.summary)).append("</span></div>");
             }
         }
 
+        int topClearancePx = 112 + getTopPanelOffsetDp();
+        int bottomOffsetPx = getQuickPanelBottomOffsetDp();
+        boolean openByDefault = isQuickPanelDefaultExpanded();
+
         return "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
                 + "<style>"
-                + "body{margin:0;padding:18px;background:#08090b;color:#f2f2f2;font-family:system-ui,sans-serif;color-scheme:dark;}"
-                + ".logo{font-size:22px;font-weight:800;letter-spacing:0.5px;color:#f2f2f2;}"
-                + ".logo span{color:#ff6400;}"
-                + ".sub{font-size:12px;color:#abb2be;margin-top:4px;margin-bottom:14px;}"
-                + ".pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;}"
-                + ".pill{font-size:11px;font-weight:700;padding:4px 9px;border-radius:8px;background:#14171c;border:1px solid #2f343e;color:#7cedaa;}"
-                + ".card{background:#14171c;border:1px solid #2f343e;border-radius:10px;padding:14px;margin-bottom:12px;}"
-                + ".lbl{font-size:11px;font-weight:700;color:#abb2be;margin-bottom:8px;letter-spacing:0.5px;}"
+                + "*{box-sizing:border-box;}"
+                + "body{margin:0;padding:" + topClearancePx + "px 16px " + (bottomOffsetPx + 84) + "px 16px;background:#0B0D10;color:#F5F7FA;font-family:system-ui,sans-serif;color-scheme:dark;}"
+                + ".logo{font-size:21px;font-weight:800;letter-spacing:0.6px;color:#F5F7FA;}"
+                + ".logo span{color:#FF6200;}"
+                + ".sub{font-size:11px;color:#94A3B8;margin-top:4px;margin-bottom:12px;}"
+                + ".pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;}"
+                + ".pill{font-size:10px;font-weight:700;padding:4px 9px;border-radius:8px;background:#14181F;border:1px solid #2A313D;color:#4ADE80;}"
+                + ".card{background:#14181F;border:1px solid #2A313D;border-radius:14px;padding:12px;margin-bottom:10px;}"
+                + ".lbl{font-size:10px;font-weight:700;color:#94A3B8;margin-bottom:6px;letter-spacing:0.7px;}"
                 + ".search{display:flex;gap:8px;}"
-                + "input{flex:1;min-width:0;padding:11px 12px;border-radius:10px;border:1px solid #2f343e;background:#1b1f26;color:#f2f2f2;font-size:14px;}"
-                + "button{padding:11px 16px;border-radius:10px;border:0;background:#ff6400;color:#08090b;font-weight:700;font-size:14px;}"
-                + ".grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}"
-                + ".tile{display:block;text-decoration:none;background:#1b1f26;border:1px solid #2f343e;border-radius:10px;padding:12px;color:#f2f2f2;font-size:13px;font-weight:700;text-align:center;}"
-                + ".tile.accent{background:#ff6400;border-color:#ff6400;color:#08090b;}"
-                + ".item{padding:8px 0;border-top:1px solid #2f343e;font-size:13px;}"
-                + ".muted{font-size:12px;color:#abb2be;}"
+                + "input{flex:1;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid #2A313D;background:#1E242E;color:#F5F7FA;font-size:13px;}"
+                + "button{padding:10px 14px;border-radius:10px;border:0;background:#FF6200;color:#0B0D10;font-weight:800;font-size:13px;cursor:pointer;}"
+                // Compact bottom dock with customizable offset + smooth roll-up drawer
+                + ".dock{position:fixed;left:12px;right:12px;bottom:" + bottomOffsetPx + "px;z-index:50;}"
+                + ".drawer{overflow:hidden;max-height:0;opacity:0;transform:translateY(14px);"
+                + "transition:max-height 0.34s cubic-bezier(0.22,1,0.36,1),opacity 0.25s ease,transform 0.34s cubic-bezier(0.22,1,0.36,1);"
+                + "background:#14181F;border:1px solid #2A313D;border-radius:14px;margin-bottom:8px;}"
+                + ".drawer.open{max-height:260px;opacity:1;transform:translateY(0);}"
+                + ".drawer-inner{padding:10px 12px;}"
+                + ".grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;}"
+                + ".tile{display:block;text-decoration:none;background:#1E242E;border:1px solid #2A313D;border-radius:9px;padding:8px 6px;color:#F5F7FA;font-size:11px;font-weight:700;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+                + ".tile.accent{background:#FF6200;border-color:#FF6200;color:#0B0D10;}"
+                + ".item{padding:5px 0;border-top:1px solid #2A313D;font-size:11px;}"
+                + ".muted{font-size:11px;color:#94A3B8;line-height:1.35;}"
+                + ".toggle-bar{display:flex;justify-content:center;}"
+                + ".toggle-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:20px;background:#14181F;border:1px solid #FF6200;color:#F5F7FA;font-size:11px;font-weight:700;letter-spacing:0.4px;box-shadow:0 4px 16px rgba(0,0,0,0.55);}"
                 + "</style></head><body>"
                 + "<div class='logo'>FORGE <span>SENTINEL</span> BROWSER</div>"
                 + "<div class='sub'>Mobile Hardened WebView · Anti-Redirect · 32-Segment Engine</div>"
@@ -396,12 +640,29 @@ public class BrowserActivity extends Activity {
                 + "<form class='search' action='fs://go' method='get'>"
                 + "<input name='q' aria-label='Forge Sentinel Search' placeholder='Search the web or enter an address'/>"
                 + "<button type='submit'>Search</button></form></div>"
-                + "<div class='card'><div class='lbl'>QUICK ACCESS</div><div class='grid'>"
-                + "<a class='tile accent' href='fs://downloads'>Download Manager</a>"
+                + "<div class='dock'>"
+                + "<div id='qpDrawer' class='drawer" + (openByDefault ? " open" : "") + "'>"
+                + "<div class='drawer-inner'>"
+                + "<div class='lbl'>QUICK ACCESS</div><div class='grid'>"
+                + "<a class='tile accent' href='fs://downloads'>Downloads</a>"
                 + "<a class='tile' href='https://forge-sentinel.vlmilan24.workers.dev/'>Forge Sentinel</a>"
                 + "<a class='tile' href='https://github.com'>GitHub</a>"
+                + "</div>"
+                + "<div class='lbl' style='margin-top:4px;'>RECENT DOWNLOADS</div>" + dlRows
                 + "</div></div>"
-                + "<div class='card'><div class='lbl'>RECENT DOWNLOADS</div>" + dlRows + "</div>"
+                + "<div class='toggle-bar'>"
+                + "<button type='button' id='qpToggle' class='toggle-btn' onclick='toggleQp()'>"
+                + (openByDefault ? "▼ Hide Quick Panel" : "▲ Quick Access & Downloads")
+                + "</button></div>"
+                + "</div>"
+                + "<script>"
+                + "function toggleQp(){"
+                + "var d=document.getElementById('qpDrawer');"
+                + "var b=document.getElementById('qpToggle');"
+                + "var open=d.classList.toggle('open');"
+                + "b.textContent=open?'▼ Hide Quick Panel':'▲ Quick Access & Downloads';"
+                + "}"
+                + "</script>"
                 + "</body></html>";
     }
 
@@ -620,7 +881,10 @@ public class BrowserActivity extends Activity {
     }
 
     private void addBookmarkChip(LinearLayout row, String label, String url) {
-        Button b = UiTheme.compactButton(this, label, () -> navigateTo(url, true));
+        Button b = UiTheme.compactButton(this, label, () -> {
+            collapseBrowserMenuDrawer();
+            navigateTo(url, true);
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT

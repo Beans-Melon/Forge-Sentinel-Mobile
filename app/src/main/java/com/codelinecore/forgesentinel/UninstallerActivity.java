@@ -92,12 +92,11 @@ public class UninstallerActivity extends Activity {
     private final List<AppItem> batchQueue = new ArrayList<>();
     private int batchIndex = 0;
     private int batchCompleted = 0;
+    private final List<String> batchRemovedNames = new ArrayList<>();
+    private final List<String> batchFailedNames = new ArrayList<>();
     private String pendingSinglePkg = "";
-    private boolean pendingAutoBatchAfterGrant = false;
+    private boolean pendingAutoBatchAfterEnable = false;
     private boolean batchRunning = false;
-
-    private ShizukuManager shizukuManager;
-    private final ShizukuManager.StatusListener shizukuListener = this::onShizukuStatusChanged;
 
     private FilterTab activeTab = FilterTab.USER;
     private SortMode sortMode = SortMode.SIZE_DESC;
@@ -105,7 +104,7 @@ public class UninstallerActivity extends Activity {
     private boolean batchMode = false;
 
     private TextView statsBadge;
-    private TextView shizukuStatusPill;
+    private TextView autoTapStatusPill;
     private LinearLayout batchProgressCard;
     private TextView batchProgressTitle;
     private TextView batchProgressSub;
@@ -126,58 +125,44 @@ public class UninstallerActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
-        shizukuManager = ShizukuManager.getInstance(this);
         buildUi();
-        shizukuManager.addListener(shizukuListener);
+        refreshAutoTapPill();
         loadInstalledApps();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (shizukuManager != null) {
-            ShizukuManager.Status s = shizukuManager.getStatus();
-            onShizukuStatusChanged(s);
-            if (pendingAutoBatchAfterGrant && !batchQueue.isEmpty() && !batchRunning) {
-                if (s == ShizukuManager.Status.ACTIVE) {
-                    pendingAutoBatchAfterGrant = false;
-                    runSilentBatchUninstall();
-                } else if (s == ShizukuManager.Status.PERMISSION_NEEDED) {
-                    shizukuManager.requestPermission(this);
-                }
-            }
+        boolean enabled = UninstallBatchState.isAccessibilityServiceEnabled(this);
+        refreshAutoTapPill();
+        if (pendingAutoBatchAfterEnable && enabled && !batchQueue.isEmpty() && !batchRunning) {
+            pendingAutoBatchAfterEnable = false;
+            startSequentialBatchQueue(true);
         }
     }
 
     @Override
     protected void onDestroy() {
-        if (shizukuManager != null) {
-            shizukuManager.removeListener(shizukuListener);
-        }
+        UninstallBatchState.endBatch();
         executor.shutdownNow();
         super.onDestroy();
     }
 
-    private void onShizukuStatusChanged(ShizukuManager.Status status) {
-        if (shizukuStatusPill != null) {
-            switch (status) {
-                case ACTIVE:
-                    UiTheme.updateBadge(this, shizukuStatusPill, "Shizuku: Active", UiTheme.GREEN);
-                    break;
-                case PERMISSION_NEEDED:
-                    UiTheme.updateBadge(this, shizukuStatusPill, "Shizuku: Permission Needed", UiTheme.AMBER);
-                    break;
-                case NOT_RUNNING:
-                    UiTheme.updateBadge(this, shizukuStatusPill, "Shizuku: Not Running", UiTheme.TEXT_MUTED);
-                    break;
-                default:
-                    UiTheme.updateBadge(this, shizukuStatusPill, "Shizuku: Not Installed", UiTheme.DISABLED);
-                    break;
-            }
+    private void refreshAutoTapPill() {
+        if (autoTapStatusPill == null) return;
+        boolean enabled = UninstallBatchState.isAccessibilityServiceEnabled(this);
+        if (enabled) {
+            UiTheme.updateBadge(this, autoTapStatusPill, "Auto-Tap: Active", UiTheme.GREEN);
+        } else {
+            UiTheme.updateBadge(this, autoTapStatusPill, "Auto-Tap: Off", UiTheme.AMBER);
         }
-        if (pendingAutoBatchAfterGrant && status == ShizukuManager.Status.ACTIVE && !batchQueue.isEmpty() && !batchRunning) {
-            pendingAutoBatchAfterGrant = false;
-            runSilentBatchUninstall();
+    }
+
+    private void openAccessibilitySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (Exception e) {
+            Toast.makeText(this, "Open Android Settings → Accessibility → FS Uninstaller Auto-Tap", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -199,14 +184,14 @@ public class UninstallerActivity extends Activity {
         hdr.addView(statsBadge);
         UiTheme.add(this, root, hdr, 6);
 
-        // Live Shizuku Status Pill Bar (1-tap authorize / open Shizuku)
-        LinearLayout shizukuRow = UiTheme.horizontal(this);
-        shizukuStatusPill = UiTheme.badge(this, "Shizuku: Checking…", UiTheme.TEXT_MUTED);
-        shizukuStatusPill.setOnClickListener(v -> shizukuManager.requestPermissionOrOpen(this));
-        shizukuRow.addView(shizukuStatusPill);
-        TextView shizukuHint = UiTheme.text(this, "  Tap to authorize 1-click silent uninstall", 10, UiTheme.TEXT_MUTED, false);
-        shizukuRow.addView(shizukuHint);
-        UiTheme.add(this, root, shizukuRow, 6);
+        // Live Auto-Tap Accessibility Status Pill
+        LinearLayout autoRow = UiTheme.horizontal(this);
+        autoTapStatusPill = UiTheme.badge(this, "Auto-Tap: Off", UiTheme.AMBER);
+        autoTapStatusPill.setOnClickListener(v -> openAccessibilitySettings());
+        autoRow.addView(autoTapStatusPill);
+        TextView autoHint = UiTheme.text(this, "  1-click hands-free Accessibility confirmation", 10, UiTheme.TEXT_MUTED, false);
+        autoRow.addView(autoHint);
+        UiTheme.add(this, root, autoRow, 6);
 
         // Search Bar
         EditText searchEt = new EditText(this);
@@ -511,22 +496,20 @@ public class UninstallerActivity extends Activity {
     }
 
     private void uninstallSingle(AppItem app) {
-        if (shizukuManager != null && shizukuManager.getStatus() == ShizukuManager.Status.ACTIVE) {
-            batchQueue.clear();
-            batchQueue.add(app);
-            runSilentBatchUninstall();
-            return;
-        }
         pendingSinglePkg = app.packageName;
+        if (UninstallBatchState.isAccessibilityServiceEnabled(this)) {
+            UninstallBatchState.beginBatch();
+            UninstallBatchState.markDispatchingPackage(app.packageName);
+        }
         Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.packageName));
         i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
         startActivityForResult(i, REQ_UNINSTALL_SINGLE);
     }
 
     /**
-     * 1-Click Batch Uninstall Trigger — ZERO intermediate confirmation dialogs.
-     * Primary: Shizuku silent uninstall.
-     * Fallback: Request Shizuku permission once (auto-resumes on grant) or standard ACTION_DELETE queue.
+     * 1-Click Batch Uninstall Trigger — ZERO intermediate confirmation dialogs when Auto-Tap is enabled.
+     * If Accessibility Auto-Tap is not yet enabled, shows a clean onboarding prompt with
+     * direct Accessibility Settings shortcut + Manual Mode option.
      */
     private void startBatchUninstall() {
         if (batchRunning) return;
@@ -541,113 +524,68 @@ public class UninstallerActivity extends Activity {
             }
         }
         if (batchQueue.isEmpty()) return;
-        batchIndex = 0;
-        batchCompleted = 0;
 
-        ShizukuManager.Status status = shizukuManager.getStatus();
-        if (status == ShizukuManager.Status.ACTIVE) {
-            runSilentBatchUninstall();
-            return;
+        if (UninstallBatchState.isAccessibilityServiceEnabled(this)) {
+            startSequentialBatchQueue(true);
+        } else {
+            showAccessibilityOnboardingDialog();
         }
-        if (status == ShizukuManager.Status.PERMISSION_NEEDED) {
-            pendingAutoBatchAfterGrant = true;
-            shizukuManager.requestPermission(this);
-            return;
-        }
-        if (status == ShizukuManager.Status.NOT_RUNNING) {
-            // Shizuku is installed but stopped: auto-open Shizuku so user taps Start, then auto-run batch on return
-            pendingAutoBatchAfterGrant = true;
-            Toast.makeText(this, "Starting Shizuku — tap Start, then return to auto-uninstall.", Toast.LENGTH_LONG).show();
-            shizukuManager.openShizukuApp(this);
-            return;
-        }
-        // Fallback when Shizuku is not installed: start OS uninstall queue directly (no extra app modal)
-        dispatchNextBatchItem();
     }
 
-    private void runSilentBatchUninstall() {
-        if (batchRunning) return;
-        batchRunning = true;
-        final List<AppItem> queueCopy = new ArrayList<>(batchQueue);
-        final int total = queueCopy.size();
+    private void showAccessibilityOnboardingDialog() {
+        LinearLayout box = UiTheme.vertical(this);
+        box.setBackgroundColor(UiTheme.CARD);
+        int pad = UiTheme.dp(this, 16);
+        box.setPadding(pad, pad, pad, pad);
 
+        UiTheme.add(this, box, UiTheme.text(this, "ENABLE 1-CLICK HANDS-FREE UNINSTALL", 13, UiTheme.ORANGE, true), 6);
+        UiTheme.add(this, box, UiTheme.text(this,
+                "Enable 'FS Uninstaller Auto-Tap' in Android Accessibility Settings to automatically confirm each system uninstall prompt during batch removal.\n\n"
+                        + "Safety Guarantee: Auto-Tap is ONLY active during an FS Uninstaller batch session and never touches normal phone dialogs.",
+                12, UiTheme.TEXT_PRIMARY, false), 12);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        UiTheme.add(this, box, UiTheme.primaryButton(this, "Enable in Accessibility Settings", () -> {
+            pendingAutoBatchAfterEnable = true;
+            if (holder[0] != null) holder[0].dismiss();
+            openAccessibilitySettings();
+        }), 8);
+
+        UiTheme.add(this, box, UiTheme.secondaryButton(this, "Manual Mode (Tap Prompts Myself)", () -> {
+            pendingAutoBatchAfterEnable = false;
+            if (holder[0] != null) holder[0].dismiss();
+            startSequentialBatchQueue(false);
+        }), 0);
+
+        holder[0] = new AlertDialog.Builder(this)
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .create();
+        holder[0].show();
+    }
+
+    private void startSequentialBatchQueue(boolean autoTapEnabled) {
+        batchRunning = true;
+        batchIndex = 0;
+        batchCompleted = 0;
+        batchRemovedNames.clear();
+        batchFailedNames.clear();
+
+        if (autoTapEnabled) {
+            UninstallBatchState.beginBatch();
+        } else {
+            UninstallBatchState.endBatch();
+        }
+
+        int total = batchQueue.size();
         batchProgressCard.setVisibility(View.VISIBLE);
         batchProgressBar.setMax(total);
         batchProgressBar.setProgress(0);
-        batchProgressTitle.setText("Uninstalling 0 of " + total + "…");
-        batchProgressSub.setText("Connecting to Shizuku silent engine…");
-        UiTheme.updateBadge(this, statsBadge, "0/" + total, UiTheme.AMBER);
+        batchProgressTitle.setText("Uninstalling 1 of " + total + "…");
+        batchProgressSub.setText(autoTapEnabled ? "Hands-free Auto-Tap active" : "Manual confirmation mode");
+        UiTheme.updateBadge(this, statsBadge, "1/" + total, UiTheme.AMBER);
 
-        executor.execute(() -> {
-            // Ensure UserService is bound (wait up to 1.5s if binding just started)
-            shizukuManager.bindShellService();
-            int waitTries = 0;
-            while (!shizukuManager.isSilentReady() && waitTries < 15) {
-                try { Thread.sleep(100L); } catch (InterruptedException ignored) { break; }
-                waitTries++;
-            }
-
-            if (!shizukuManager.isSilentReady()) {
-                mainHandler.post(() -> {
-                    batchRunning = false;
-                    batchProgressCard.setVisibility(View.GONE);
-                    Toast.makeText(this, "Shizuku service unavailable — falling back to system uninstall.", Toast.LENGTH_SHORT).show();
-                    dispatchNextBatchItem();
-                });
-                return;
-            }
-
-            final List<String> removedNames = new ArrayList<>();
-            final List<String> failedDetails = new ArrayList<>();
-
-            for (int i = 0; i < total; i++) {
-                final AppItem item = queueCopy.get(i);
-                final int step = i + 1;
-                mainHandler.post(() -> {
-                    batchProgressTitle.setText("Uninstalling " + step + " of " + total + "…");
-                    batchProgressSub.setText(item.label + " (" + item.packageName + ")");
-                    batchProgressBar.setProgress(step - 1);
-                    UiTheme.updateBadge(this, statsBadge, step + "/" + total, UiTheme.AMBER);
-                });
-
-                String err = shizukuManager.uninstallSilently(item.packageName);
-                boolean gone = (err == null) || !isPackageInstalled(item.packageName);
-                if (gone) {
-                    removedNames.add(item.label);
-                    recordUninstalled(item);
-                    mainHandler.post(() -> {
-                        allApps.remove(item);
-                        selectedPackages.remove(item.packageName);
-                        batchProgressBar.setProgress(step);
-                        updateBatchUi();
-                        renderList();
-                    });
-                } else {
-                    failedDetails.add(item.label + " (" + err + ")");
-                    mainHandler.post(() -> batchProgressBar.setProgress(step));
-                }
-            }
-
-            final int removedCount = removedNames.size();
-            mainHandler.post(() -> {
-                batchRunning = false;
-                if (isFinishing()) return;
-                String summary = "Uninstalled " + removedCount + " of " + total + " apps";
-                batchProgressTitle.setText(summary);
-                batchProgressSub.setText(failedDetails.isEmpty()
-                        ? "Completed silently via Shizuku."
-                        : "Skipped/Protected: " + failedDetails.size() + " app(s)");
-                selectedPackages.clear();
-                updateBatchUi();
-                postBatchCompletionNotification(removedCount, total, removedNames, failedDetails);
-                loadInstalledApps();
-                mainHandler.postDelayed(() -> {
-                    if (!batchRunning && batchProgressCard != null) {
-                        batchProgressCard.setVisibility(View.GONE);
-                    }
-                }, 5000L);
-            });
-        });
+        dispatchNextBatchItem();
     }
 
     private void postBatchCompletionNotification(int removed, int total, List<String> removedNames, List<String> failedDetails) {
@@ -666,12 +604,12 @@ public class UninstallerActivity extends Activity {
             }
             if (!failedDetails.isEmpty()) {
                 if (details.length() > 0) details.append("\n");
-                details.append("Failed: ").append(String.join(", ", failedDetails));
+                details.append("Skipped/Failed: ").append(String.join(", ", failedDetails));
             }
             NotificationCompat.Builder nb = new NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_fs)
                     .setContentTitle(title)
-                    .setContentText(failedDetails.isEmpty() ? "Completed silently via Shizuku." : failedDetails.size() + " protected app(s) could not be removed.")
+                    .setContentText(failedDetails.isEmpty() ? "Batch uninstall complete." : failedDetails.size() + " app(s) were skipped or protected.")
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(details.toString()))
                     .setAutoCancel(true);
             nm.notify(6199, nb.build());
@@ -679,16 +617,38 @@ public class UninstallerActivity extends Activity {
     }
 
     private void dispatchNextBatchItem() {
-        if (batchIndex >= batchQueue.size()) {
-            String summary = "Uninstalled " + batchCompleted + " of " + batchQueue.size() + " apps";
+        int total = batchQueue.size();
+        if (batchIndex >= total) {
+            UninstallBatchState.endBatch();
+            batchRunning = false;
+            String summary = "Uninstalled " + batchCompleted + " of " + total + " apps";
+            batchProgressTitle.setText(summary);
+            batchProgressBar.setProgress(total);
+            batchProgressSub.setText(batchFailedNames.isEmpty()
+                    ? "All selected apps removed."
+                    : "Skipped/Protected: " + batchFailedNames.size() + " app(s)");
             Toast.makeText(this, summary, Toast.LENGTH_LONG).show();
-            postBatchCompletionNotification(batchCompleted, batchQueue.size(), Collections.emptyList(), Collections.emptyList());
+            postBatchCompletionNotification(batchCompleted, total, batchRemovedNames, batchFailedNames);
             selectedPackages.clear();
             updateBatchUi();
             loadInstalledApps();
+            mainHandler.postDelayed(() -> {
+                if (!batchRunning && batchProgressCard != null) {
+                    batchProgressCard.setVisibility(View.GONE);
+                }
+            }, 5000L);
             return;
         }
         AppItem item = batchQueue.get(batchIndex);
+        int step = batchIndex + 1;
+        batchProgressTitle.setText("Uninstalling " + step + " of " + total + "…");
+        batchProgressSub.setText(item.label + " (" + item.packageName + ")");
+        batchProgressBar.setProgress(batchIndex);
+        UiTheme.updateBadge(this, statsBadge, step + "/" + total, UiTheme.AMBER);
+
+        if (UninstallBatchState.isBatchUninstalling()) {
+            UninstallBatchState.markDispatchingPackage(item.packageName);
+        }
         Intent i = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + item.packageName));
         i.putExtra(Intent.EXTRA_RETURN_RESULT, true);
         startActivityForResult(i, REQ_UNINSTALL_BATCH);
@@ -698,6 +658,7 @@ public class UninstallerActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_UNINSTALL_SINGLE) {
+            UninstallBatchState.endBatch();
             if (!isPackageInstalled(pendingSinglePkg)) {
                 recordUninstalled(pendingSinglePkg);
             }
@@ -707,7 +668,14 @@ public class UninstallerActivity extends Activity {
                 AppItem item = batchQueue.get(batchIndex);
                 if (!isPackageInstalled(item.packageName)) {
                     batchCompleted++;
+                    batchRemovedNames.add(item.label);
                     recordUninstalled(item);
+                    allApps.remove(item);
+                    selectedPackages.remove(item.packageName);
+                    updateBatchUi();
+                    renderList();
+                } else {
+                    batchFailedNames.add(item.label);
                 }
                 batchIndex++;
                 dispatchNextBatchItem();

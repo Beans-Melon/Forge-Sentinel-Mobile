@@ -40,8 +40,6 @@ import android.widget.TextView;
 import android.widget.SeekBar;
 import android.widget.Toast;
 
-import rikka.shizuku.Shizuku;
-
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -245,7 +243,6 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
-        ShizukuManager.getInstance(this).ensureInitialized();
         handleWidgetDeepLink(getIntent());
 
         ScrollView scroll = new ScrollView(this);
@@ -748,7 +745,7 @@ public class MainActivity extends Activity {
         UiTheme.add(this, secSysCard, UiTheme.row3(this,
                 UiTheme.miniPill(this, "Security Guard", () -> selectTab(Tab.SECURITY)),
                 UiTheme.miniPill(this, "Battery Guard", () -> selectTab(Tab.HARDWARE)),
-                UiTheme.miniPill(this, "Shizuku Hub", () -> ShizukuHubDialog.show(this))), 0);
+                UiTheme.miniPill(this, "Widget Style", () -> WidgetStyleDialog.show(this))), 0);
         UiTheme.add(this, pane, secSysCard, 8);
 
         // Category 5: Utilities & Converters
@@ -968,24 +965,8 @@ public class MainActivity extends Activity {
         csStatusText = UiTheme.text(this, "Status: " + ChargeSentinelConfig.getLastStatus(this), 11, UiTheme.TEXT_MUTED, false);
         UiTheme.add(this, csCard, csStatusText, 6);
 
-        csAuthBtn = UiTheme.compactButton(this, "Authorize Shizuku", () -> {
-            if (!ChargeSentinelConfig.isShizukuAlive()) {
-                Toast.makeText(this, "Start the Shizuku service first, then tap Authorize.", Toast.LENGTH_LONG).show();
-                return;
-            }
-            if (ChargeSentinelConfig.isShizukuGranted()) {
-                Toast.makeText(this, "Shizuku already authorized!", Toast.LENGTH_SHORT).show();
-                refreshChargeSentinelHud();
-                return;
-            }
-            try {
-                Shizuku.addRequestPermissionResultListener((requestCode, grantResult) ->
-                        handler.post(this::refreshChargeSentinelHud));
-                Shizuku.requestPermission(7101);
-            } catch (Throwable t) {
-                Toast.makeText(this, "Shizuku request failed: " + t.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-        });
+        csAuthBtn = UiTheme.compactButton(this, "Battery Settings", () -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS));
+        csAuthBtn.setVisibility(View.GONE);
         UiTheme.add(this, csCard, csAuthBtn, 6);
 
         CheckBox csEnableCb = new CheckBox(this);
@@ -1135,16 +1116,13 @@ public class MainActivity extends Activity {
                 "%d%%  •  %s  •  %d mV  •  %.1f°C\nCharger: %s",
                 t.level, flow, t.voltageMv, t.tempC, t.chargerType));
         String mode = ChargeSentinelConfig.getModeLabel(this);
-        int badgeColor = "SHIZUKU BYPASS READY".equals(mode) ? UiTheme.GREEN
-                : ("SMART PLUG WEBHOOK".equals(mode) ? UiTheme.ORANGE : UiTheme.AMBER);
+        int badgeColor = "SMART PLUG WEBHOOK".equals(mode) ? UiTheme.ORANGE : UiTheme.AMBER;
         UiTheme.updateBadge(this, csModeBadge, "[" + mode + "]", badgeColor);
         if (csStatusText != null) {
             csStatusText.setText("Status: " + ChargeSentinelConfig.getLastStatus(this));
         }
         if (csAuthBtn != null) {
-            boolean showAuth = ChargeSentinelConfig.isShizukuAlive() && !ChargeSentinelConfig.isShizukuGranted();
-            csAuthBtn.setVisibility(showAuth || ChargeSentinelConfig.isShizukuInstalled(this) ? View.VISIBLE : View.GONE);
-            csAuthBtn.setText(ChargeSentinelConfig.isShizukuGranted() ? "Shizuku Authorized ✓" : "Authorize Shizuku");
+            csAuthBtn.setVisibility(View.GONE);
         }
     }
 

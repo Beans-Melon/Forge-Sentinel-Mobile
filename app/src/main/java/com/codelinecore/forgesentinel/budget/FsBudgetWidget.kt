@@ -43,6 +43,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.codelinecore.forgesentinel.MainActivity
 import com.codelinecore.forgesentinel.R
+import com.codelinecore.forgesentinel.WidgetAppearancePrefs
 import java.util.Locale
 
 private val WidgetBg = Color(0xFF14181F)     // Carbon Slate
@@ -70,6 +71,9 @@ class FsBudgetWidget : GlanceAppWidget() {
         val progress = if (limit > 0) (spent / limit).toFloat().coerceIn(0f, 1f) else 0f
         val pctInt = (progress * 100f).toInt()
         val fallbackHidden = prefs.isWidgetBalanceHidden()
+        val bgOpacity = WidgetAppearancePrefs.getBudgetOpacity(context)
+        val surfaceBg = WidgetAppearancePrefs.withOpacity(WidgetBg, bgOpacity)
+        val chipBg = WidgetAppearancePrefs.withOpacity(WidgetChipBg, (bgOpacity + 15).coerceAtMost(100))
 
         val openBudgetIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -90,7 +94,7 @@ class FsBudgetWidget : GlanceAppWidget() {
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(WidgetBg)
+                    .background(surfaceBg)
                     .cornerRadius(18.dp)
                     .padding(14.dp)
             ) {
@@ -130,7 +134,7 @@ class FsBudgetWidget : GlanceAppWidget() {
                     }
                     Box(
                         modifier = GlanceModifier
-                            .background(WidgetChipBg)
+                            .background(chipBg)
                             .cornerRadius(10.dp)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                             .clickable(actionRunCallback<ToggleBudgetBalanceAction>()),

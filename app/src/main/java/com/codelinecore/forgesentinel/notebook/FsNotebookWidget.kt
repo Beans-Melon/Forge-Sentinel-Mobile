@@ -36,6 +36,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.codelinecore.forgesentinel.MainActivity
+import com.codelinecore.forgesentinel.WidgetAppearancePrefs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,6 +61,9 @@ class FsNotebookWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val entries = NotebookDatabase.getInstance(context).entryDao().getWidgetEntries(6)
         val nextTrigger = entries.filter { it.triggerAtMillis != null }.minByOrNull { it.triggerAtMillis!! }
+        val opacity = WidgetAppearancePrefs.getNotebookOpacity(context)
+        val bgCol = WidgetAppearancePrefs.withOpacity(WBg, opacity)
+        val cardCol = WidgetAppearancePrefs.withOpacity(WCard, opacity)
 
         provideContent {
             val size = LocalSize.current
@@ -69,20 +73,20 @@ class FsNotebookWidget : GlanceAppWidget() {
             }
 
             if (isCompact) {
-                CompactWidgetView(nextTrigger, composerIntent)
+                CompactWidgetView(nextTrigger, composerIntent, bgCol)
             } else {
-                ExpandedWidgetView(entries, composerIntent)
+                ExpandedWidgetView(entries, composerIntent, bgCol, cardCol)
             }
         }
     }
 
     @Composable
-    private fun CompactWidgetView(nextTrigger: NotebookEntryEntity?, composerIntent: Intent) {
+    private fun CompactWidgetView(nextTrigger: NotebookEntryEntity?, composerIntent: Intent, bgCol: Color) {
         val fmt = SimpleDateFormat("MMM d · HH:mm", Locale.US)
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(WBg)
+                .background(bgCol)
                 .cornerRadius(14.dp)
                 .padding(10.dp),
             verticalAlignment = Alignment.Top
@@ -132,12 +136,12 @@ class FsNotebookWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun ExpandedWidgetView(entries: List<NotebookEntryEntity>, composerIntent: Intent) {
+    private fun ExpandedWidgetView(entries: List<NotebookEntryEntity>, composerIntent: Intent, bgCol: Color, cardCol: Color) {
         val fmt = SimpleDateFormat("MMM d HH:mm", Locale.US)
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(WBg)
+                .background(bgCol)
                 .cornerRadius(14.dp)
                 .padding(12.dp)
         ) {
@@ -169,7 +173,7 @@ class FsNotebookWidget : GlanceAppWidget() {
                     Row(
                         modifier = GlanceModifier
                             .fillMaxWidth()
-                            .background(WCard)
+                            .background(cardCol)
                             .cornerRadius(8.dp)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically

@@ -6,12 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.ServiceConnection;
-import android.os.BatteryManager;
 import android.os.IBinder;
 
 import java.net.HttpURLConnection;
@@ -19,10 +16,8 @@ import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import rikka.shizuku.Shizuku;
-
 /**
- * Event-driven Foreground Service for Charge Sentinel (Bypass & Battery Protection).
+ * Event-driven Foreground Service for Charge Sentinel (Battery Protection & Smart Plug Webhooks).
  * Listens for ACTION_BATTERY_CHANGED and ACTION_POWER_DISCONNECTED with zero polling.
  */
 public class ChargeSentinelService extends Service {
@@ -33,32 +28,8 @@ public class ChargeSentinelService extends Service {
     private static final int ALERT_NOTIF_ID = 4202;
 
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
-    private IChargeShellService shellService;
-    private boolean userServiceBound = false;
     private boolean cutoffAlertPosted = false;
     private boolean webhookCutoffSent = false;
-
-    private final Shizuku.UserServiceArgs userServiceArgs = new Shizuku.UserServiceArgs(
-            new ComponentName("com.codelinecore.forgesentinel", ChargeShellUserService.class.getName()))
-            .daemon(false)
-            .processNameSuffix("charge_shell")
-            .debuggable(false)
-            .version(1);
-
-    private final ServiceConnection shizukuConn = new ServiceConnection() {
-        @Override
-        public void onServiceConnected(ComponentName name, IBinder service) {
-            shellService = IChargeShellService.Stub.asInterface(service);
-            userServiceBound = true;
-            evaluateState();
-        }
-
-        @Override
-        public void onServiceDisconnected(ComponentName name) {
-            shellService = null;
-            userServiceBound = false;
-        }
-    };
 
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
         @Override
@@ -68,7 +39,7 @@ public class ChargeSentinelService extends Service {
             if (Intent.ACTION_POWER_DISCONNECTED.equals(action)) {
                 cutoffAlertPosted = false;
                 webhookCutoffSent = false;
-                disableBypassAndNotify("Charger disconnected — pass-through reset");
+                disableBypassAndNotify("Charger disconnected — guard reset");
             } else if (Intent.ACTION_BATTERY_CHANGED.equals(action)) {
                 evaluateState();
             }
@@ -84,12 +55,10 @@ public class ChargeSentinelService extends Service {
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
         filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
         registerReceiver(batteryReceiver, filter);
-        bindShizukuIfReady();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        bindShizukuIfReady();
         evaluateState();
         return START_STICKY;
     }
@@ -100,11 +69,8 @@ public class ChargeSentinelService extends Service {
             unregisterReceiver(batteryReceiver);
         } catch (Exception ignored) {
         }
-        // Safety guarantee: always restore normal charging on service stop
-        runShizukuCommandSync("settings put system pass_through 0");
         ChargeSentinelConfig.setBypassActive(this, false);
-        ChargeSentinelConfig.setLastStatus(this, "Stopped — charging restored");
-        unbindShizuku();
+        ChargeSentinelConfig.setLastStatus(this, "Stopped — monitoring paused");
         bg.shutdownNow();
         super.onDestroy();
     }
@@ -112,26 +78,6 @@ public class ChargeSentinelService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
-    }
-
-    private void bindShizukuIfReady() {
-        if (!userServiceBound && ChargeSentinelConfig.isShizukuGranted()) {
-            try {
-                Shizuku.bindUserService(userServiceArgs, shizukuConn);
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    private void unbindShizuku() {
-        if (userServiceBound) {
-            try {
-                Shizuku.unbindUserService(userServiceArgs, shizukuConn, true);
-            } catch (Throwable ignored) {
-            }
-            userServiceBound = false;
-            shellService = null;
-        }
     }
 
     private void evaluateState() {
@@ -144,34 +90,18 @@ public class ChargeSentinelService extends Service {
 
         if (!t.plugged) {
             if (ChargeSentinelConfig.isBypassActive(this)) {
-                disableBypassAndNotify("Unplugged — pass-through disabled");
+                disableBypassAndNotify("Unplugged — guard reset");
             }
             return;
         }
 
-        // Safety floor: never engage bypass below 25%
+        // Safety floor: never engage cutoff below 25%
         boolean shouldCutoff = t.level >= 25 && (t.level >= cutoff || thermalTrip);
         boolean shouldResume = !thermalTrip && t.level <= resume;
 
         if (shouldCutoff) {
             String reason = thermalTrip ? ("Thermal Guard (" + t.tempC + "°C)") : ("Cutoff " + cutoff + "% reached");
-            if (ChargeSentinelConfig.isShizukuGranted()) {
-                bindShizukuIfReady();
-                bg.execute(() -> {
-                    String out = runShizukuCommandSync("settings put system pass_through 1");
-                    String verify = runShizukuCommandSync("settings get system pass_through");
-                    boolean ok = "1".equals(verify);
-                    ChargeSentinelConfig.setBypassActive(this, ok);
-                    ChargeSentinelConfig.setLastStatus(this,
-                            ok ? (reason + " — Shizuku pass-through ON") : (reason + " — pass_through unsupported (" + out + ")"));
-                    if (!ok && !cutoffAlertPosted) {
-                        cutoffAlertPosted = true;
-                        postCutoffAlertNotification(t.level, reason + " (OEM pass_through unsupported)");
-                    }
-                    updateForegroundNotification(ChargeSentinelConfig.getLastStatus(this));
-                    sendBroadcast(new Intent(ACTION_STATE_CHANGED));
-                });
-            } else if (!ChargeSentinelConfig.getCutoffWebhook(this).isEmpty()) {
+            if (!ChargeSentinelConfig.getCutoffWebhook(this).isEmpty()) {
                 if (!webhookCutoffSent) {
                     webhookCutoffSent = true;
                     fireWebhook(ChargeSentinelConfig.getCutoffWebhook(this), reason + " — Cutoff webhook fired");
@@ -195,24 +125,11 @@ public class ChargeSentinelService extends Service {
 
     private void disableBypassAndNotify(String statusMsg) {
         bg.execute(() -> {
-            if (ChargeSentinelConfig.isShizukuGranted() && shellService != null) {
-                runShizukuCommandSync("settings put system pass_through 0");
-            }
             ChargeSentinelConfig.setBypassActive(this, false);
             ChargeSentinelConfig.setLastStatus(this, statusMsg);
             updateForegroundNotification(statusMsg);
             sendBroadcast(new Intent(ACTION_STATE_CHANGED));
         });
-    }
-
-    private String runShizukuCommandSync(String cmd) {
-        try {
-            if (shellService != null) {
-                return shellService.execCommand(cmd);
-            }
-        } catch (Throwable ignored) {
-        }
-        return "";
     }
 
     private void fireWebhook(String urlStr, String statusMsg) {

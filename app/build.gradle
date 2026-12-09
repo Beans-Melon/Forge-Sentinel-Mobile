@@ -7,7 +7,7 @@ plugins {
 android {
  namespace 'com.codelinecore.forgesentinel'
  compileSdk 35
- defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 69; versionName '0.69' }
+ defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 70; versionName '0.70' }
  signingConfigs {
   debug {
    storeFile file('debug-ota.keystore')
@@ -60,8 +60,6 @@ dependencies {
  implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
  implementation 'org.libtorrent4j:libtorrent4j-android-arm:2.1.0-39'
  implementation 'org.libtorrent4j:libtorrent4j-android-x86_64:2.1.0-39'
- implementation 'dev.rikka.shizuku:api:13.1.5'
- implementation 'dev.rikka.shizuku:provider:13.1.5'
 
  // FS Notebook (Kotlin, Jetpack Compose, Room, Glance, WorkManager, Crypto, Mail)
  implementation platform('androidx.compose:compose-bom:2024.10.01')

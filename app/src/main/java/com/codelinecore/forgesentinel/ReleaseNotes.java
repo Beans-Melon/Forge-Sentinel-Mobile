@@ -16,6 +16,13 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(70, "0.70", List.of(
+                    new Change("Improved", "FS Browser full chrome overhaul: single ☰ Menu toggle for bookmarks/FS TUBE/AI/Downloads, compact roll-up Quick Access drawer, customizable Top Panel Offset (0–80 dp) & Bottom Panel Offset (0–120 dp) under ⚙ Settings, smooth roll-up on scroll down, and double-tap screen to smoothly roll the top bar back out."),
+                    new Change("Fixed", "Holy Bible Samsung Ultra edge-to-edge button clearance — extended top and bottom bars cleanly past system status/gesture bars with smooth auto-rolling hide on scroll down and reveal on scroll up."),
+                    new Change("Added", "Adjustable Widget Background Transparency (0% Glass → 100% Solid) for all widget types — FS Budgeting, FS Notebook, and FS Calendar — under Tools → Privacy, Security & System → Widget Style."),
+                    new Change("Added", "FS Uninstaller Auto-Tap Accessibility Service — true 1-click hands-free batch uninstall on Stock Android, Pixel, Samsung One UI, and MIUI with zero ADB, zero root, and zero external helper apps."),
+                    new Change("Improved", "Removed all Shizuku dependencies and providers for a cleaner, self-contained Forge Sentinel Mobile build; added strict per-app state guard, first-time Accessibility onboarding, live progress bar, and single completion notification.")
+            )),
             new Release(69, "0.69", List.of(
                     new Change("Added", "Full app-wide Shizuku Engine Hub (Tools → Privacy, Security & System → Shizuku Hub) with live UID/API telemetry, 1-tap Wireless Debugging & Shizuku setup buttons, and 1-tap authorization."),
                     new Change("Improved", "Automatic Shizuku activation on batch uninstall — if Shizuku is stopped or awaiting permission, FS Uninstaller opens/authorizes Shizuku automatically and resumes your silent batch uninstall the moment you return.")

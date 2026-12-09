@@ -8,4 +8,7 @@
 
     <string name="widget_calendar_label">FS Calendar — Schedule &amp; Flights</string>
     <string name="widget_calendar_desc">Today\'s timeline, next event countdown, and live flight or household status.</string>
+
+    <string name="accessibility_uninstaller_label">FS Uninstaller Auto-Tap</string>
+    <string name="accessibility_uninstaller_desc">Automatically confirms system uninstall dialogs ONLY during an active FS Uninstaller batch session for 1-click hands-free uninstallation.</string>
 </resources>

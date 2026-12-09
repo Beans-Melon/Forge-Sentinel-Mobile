@@ -4,14 +4,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.os.BatteryManager;
 
-import rikka.shizuku.Shizuku;
-
 /**
- * Configuration, Shizuku status helpers, and live BatteryManager telemetry reader
- * for Charge Sentinel (Bypass & Battery Protection).
+ * Configuration and live BatteryManager telemetry reader
+ * for Charge Sentinel (Battery Protection & Smart Plug Webhooks).
  */
 final class ChargeSentinelConfig {
     private static final String PREFS = "fs_charge_sentinel";
@@ -102,33 +99,7 @@ final class ChargeSentinelConfig {
         prefs(ctx).edit().putString("last_status", status).apply();
     }
 
-    static boolean isShizukuAlive() {
-        try {
-            return Shizuku.pingBinder();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    static boolean isShizukuGranted() {
-        try {
-            return isShizukuAlive() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    static boolean isShizukuInstalled(Context ctx) {
-        try {
-            ctx.getPackageManager().getPackageInfo("moe.shizuku.privileged.api", 0);
-            return true;
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
     static String getModeLabel(Context ctx) {
-        if (isShizukuGranted()) return "SHIZUKU BYPASS READY";
         if (!getCutoffWebhook(ctx).isEmpty() || !getResumeWebhook(ctx).isEmpty()) {
             return "SMART PLUG WEBHOOK";
         }

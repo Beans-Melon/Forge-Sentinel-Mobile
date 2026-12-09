@@ -30,6 +30,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.codelinecore.forgesentinel.WidgetAppearancePrefs
 import com.codelinecore.forgesentinel.fscalendar.data.local.CalendarSettingsEntity
 import com.codelinecore.forgesentinel.fscalendar.data.local.EventCategory
 import com.codelinecore.forgesentinel.fscalendar.data.local.FsCalendarDatabase
@@ -87,6 +88,10 @@ class FsCalendarGlanceWidget : GlanceAppWidget() {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
+        val calOpacity = WidgetAppearancePrefs.getCalendarOpacity(context)
+        val borderColor = WidgetAppearancePrefs.withOpacity(Color(0xFF2A313D), calOpacity)
+        val surfaceColor = WidgetAppearancePrefs.withOpacity(Color(0xFF14181F), calOpacity)
+
         provideContent {
             val size = LocalSize.current
             val isWide = size.width >= 240.dp
@@ -94,7 +99,7 @@ class FsCalendarGlanceWidget : GlanceAppWidget() {
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ColorProvider(Color(0xFF2A313D)))
+                    .background(ColorProvider(borderColor))
                     .cornerRadius(18.dp)
                     .padding(1.dp)
                     .clickable(actionStartActivity(openIntent))
@@ -102,7 +107,7 @@ class FsCalendarGlanceWidget : GlanceAppWidget() {
                 Column(
                     modifier = GlanceModifier
                         .fillMaxSize()
-                        .background(ColorProvider(Color(0xFF14181F)))
+                        .background(ColorProvider(surfaceColor))
                         .cornerRadius(17.dp)
                         .padding(12.dp)
                 ) {
