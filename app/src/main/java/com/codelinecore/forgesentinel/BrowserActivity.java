@@ -1,7 +1,9 @@
 package com.codelinecore.forgesentinel;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -13,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.view.KeyEvent;
+import android.view.WindowInsets;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
@@ -27,12 +30,17 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsIntent;
+
 import java.io.ByteArrayInputStream;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -64,10 +72,10 @@ public class BrowserActivity extends Activity {
     private Button mediaBtn;
     private LinearLayout browserMenuDrawer;
     private LinearLayout topChromeContainer;
-    private boolean topChromeRolledUp = false;
-    private int insetTopPx = 0;
-    private int insetLeftPx = 0;
-    private int insetRightPx = 0;
+    private boolean topChromeRolledUp;
+    private float topChromeHiddenFraction;
+    private ValueAnimator topChromeAnimator;
+    private AlertDialog browserHandoffDialog;
 
     private String allowedHost = "";
     private boolean shieldEnabled = true;
@@ -81,7 +89,9 @@ public class BrowserActivity extends Activity {
         getWindow().setStatusBarColor(UiTheme.BG);
         getWindow().setNavigationBarColor(UiTheme.BG);
 
-        android.widget.FrameLayout rootFrame = new android.widget.FrameLayout(this);
+        getWindow().setDecorFitsSystemWindows(false);
+
+        FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(UiTheme.BG);
 
         topChromeContainer = UiTheme.vertical(this);
@@ -190,6 +200,11 @@ public class BrowserActivity extends Activity {
             workspace.addView(action, cell);
         }
         UiTheme.add(this, browserMenuDrawer, workspace, 6);
+        UiTheme.add(this, browserMenuDrawer,
+                UiTheme.compactButton(this, "Open in browser", () -> {
+                    collapseBrowserMenuDrawer();
+                    offerBrowserHandoff(webView.getUrl(), false);
+                }), 6);
 
         // Quick Bookmarks Strip inside Drawer
         HorizontalScrollView bmScroll = new HorizontalScrollView(this);
@@ -257,6 +272,13 @@ public class BrowserActivity extends Activity {
                     return true;
                 }
 
+                if (request.isForMainFrame() && (request.hasGesture() || request.isRedirect())
+                        && BrowserHandoff.isGoogleSignIn(url)
+                        && !BrowserHandoff.isGoogleAccountPage(view.getUrl())) {
+                    offerBrowserHandoff(view.getUrl(), true);
+                    return true;
+                }
+
                 String targetHost = request.getUrl().getHost() != null ? request.getUrl().getHost().toLowerCase(java.util.Locale.US) : "";
                 boolean isDownloadRedirect = lower.contains(".torrent") || lower.contains("torrent")
                         || lower.endsWith(".mp4") || lower.endsWith(".mp3") || lower.endsWith(".m4a")
@@ -281,6 +303,7 @@ public class BrowserActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 detectedMediaUrls.clear();
+                rollTopPanelDown();
                 handler.post(() -> {
                     if (urlInput != null) {
                         if (url == null || url.startsWith("fs://") || "about:blank".equals(url)) {
@@ -334,11 +357,13 @@ public class BrowserActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                blockedCount++;
-                handler.post(() -> {
+                if (isUserGesture && !privateMode && BrowserHandoff.httpsPage(view.getUrl()) != null) {
+                    offerBrowserHandoff(view.getUrl(), true);
+                } else {
+                    blockedCount++;
                     shieldBtn.setText("Shield (" + blockedCount + ")");
                     Toast.makeText(BrowserActivity.this, "Blocked popup window", Toast.LENGTH_SHORT).show();
-                });
+                }
                 return false;
             }
 
@@ -356,17 +381,31 @@ public class BrowserActivity extends Activity {
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
                 promptSave32Segment(url, URLUtil.guessFileName(url, contentDisposition, mimeType), mimeType));
 
-        // Smooth roll-up of top panel when scrolling down the page
-        final int scrollThresholdPx = UiTheme.dp(this, 10);
-        final int minScrollPx = UiTheme.dp(this, 36);
+        final int scrollThresholdPx = UiTheme.dp(this, 16);
+        final int minScrollPx = UiTheme.dp(this, 32);
+        final int[] scrollDistance = {0};
         webView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            int dy = scrollY - oldScrollY;
+            if (topChromeAnimator != null && topChromeAnimator.isRunning()) return;
+            WindowInsets insets = rootFrame.getRootWindowInsets();
+            if (urlInput.hasFocus() && insets != null && insets.isVisible(WindowInsets.Type.ime())) return;
+
+            int delta = scrollY - oldScrollY;
+            if (delta == 0) return;
             if (scrollY <= UiTheme.dp(this, 4)) {
-                if (topChromeRolledUp) rollTopPanelDown();
+                scrollDistance[0] = 0;
+                rollTopPanelDown();
                 return;
             }
-            if (dy > scrollThresholdPx && scrollY > minScrollPx && !topChromeRolledUp) {
+            if (Integer.signum(delta) != Integer.signum(scrollDistance[0])) scrollDistance[0] = 0;
+            scrollDistance[0] += delta;
+            if (scrollDistance[0] >= scrollThresholdPx && scrollY > minScrollPx && !topChromeRolledUp) {
+                scrollDistance[0] = 0;
                 rollTopPanelUp();
+            } else if (scrollDistance[0] <= -scrollThresholdPx && topChromeRolledUp) {
+                scrollDistance[0] = 0;
+                rollTopPanelDown();
+            } else {
+                scrollDistance[0] = Math.max(-scrollThresholdPx, Math.min(scrollDistance[0], scrollThresholdPx));
             }
         });
 
@@ -387,27 +426,19 @@ public class BrowserActivity extends Activity {
             return false;
         });
 
-        // Assemble FrameLayout: WebView full-bleed + floating Top Chrome Container
-        android.widget.FrameLayout.LayoutParams wvLp = new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT);
-        rootFrame.addView(webView, wvLp);
-
-        android.widget.FrameLayout.LayoutParams topLp = new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP);
-        rootFrame.addView(topChromeContainer, topLp);
+        rootFrame.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        rootFrame.addView(topChromeContainer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        topChromeContainer.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (b - t != oldB - oldT) applyChromeViewport();
+        });
 
         rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(
-                    android.view.WindowInsets.Type.systemBars()
-                            | android.view.WindowInsets.Type.displayCutout());
-            insetTopPx = bars.top;
-            insetLeftPx = bars.left;
-            insetRightPx = bars.right;
-            applyTopChromeOffset();
-            return insets;
+            android.graphics.Insets safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return WindowInsets.CONSUMED;
         });
 
         setContentView(rootFrame);
@@ -429,33 +460,90 @@ public class BrowserActivity extends Activity {
     private void applyTopChromeOffset() {
         if (topChromeContainer == null) return;
         int padH = UiTheme.dp(this, 10);
-        int topPad = insetTopPx + UiTheme.dp(this, getTopPanelOffsetDp());
-        topChromeContainer.setPadding(padH + insetLeftPx, topPad, padH + insetRightPx, UiTheme.dp(this, 4));
+        topChromeContainer.setPadding(
+                padH, UiTheme.dp(this, getTopPanelOffsetDp()), padH, UiTheme.dp(this, 4));
     }
 
     private void rollTopPanelUp() {
-        if (topChromeContainer == null || topChromeRolledUp) return;
+        if (topChromeRolledUp) return;
         collapseBrowserMenuDrawer();
-        topChromeRolledUp = true;
-        int h = topChromeContainer.getHeight();
-        if (h <= 0) h = UiTheme.dp(this, 110);
-        topChromeContainer.animate()
-                .translationY(-h)
-                .alpha(0f)
-                .setDuration(260L)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                .start();
+        animateTopPanel(true);
     }
 
     private void rollTopPanelDown() {
-        if (topChromeContainer == null) return;
-        topChromeRolledUp = false;
-        topChromeContainer.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setDuration(260L)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                .start();
+        if (topChromeRolledUp) animateTopPanel(false);
+    }
+
+    private void animateTopPanel(boolean hide) {
+        topChromeRolledUp = hide;
+        if (topChromeAnimator != null) topChromeAnimator.cancel();
+        topChromeContainer.setVisibility(View.VISIBLE);
+        topChromeAnimator = ValueAnimator.ofFloat(topChromeHiddenFraction, hide ? 1f : 0f);
+        topChromeAnimator.setDuration(220L);
+        topChromeAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        topChromeAnimator.addUpdateListener(animation -> {
+            topChromeHiddenFraction = (Float) animation.getAnimatedValue();
+            applyChromeViewport();
+        });
+        topChromeAnimator.start();
+    }
+
+    private void applyChromeViewport() {
+        int height = topChromeContainer.getHeight();
+        int visibleHeight = Math.round(height * (1f - topChromeHiddenFraction));
+        topChromeContainer.setTranslationY(visibleHeight - height);
+        topChromeContainer.setVisibility(topChromeHiddenFraction >= 1f ? View.INVISIBLE : View.VISIBLE);
+        FrameLayout.LayoutParams page = (FrameLayout.LayoutParams) webView.getLayoutParams();
+        // The WebView owns the remaining native viewport, including for fixed-position site headers.
+        if (page.topMargin != visibleHeight) {
+            page.topMargin = visibleHeight;
+            webView.setLayoutParams(page);
+        }
+    }
+
+    private void offerBrowserHandoff(String source, boolean forSignIn) {
+        if (privateMode) {
+            Toast.makeText(this, "Open this site from a regular tab to use another browser.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        URI page = BrowserHandoff.httpsPage(source);
+        if (page == null || BrowserHandoff.isGoogleSignIn(source)) {
+            Toast.makeText(this, "Open a secure site before using another browser.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (isFinishing() || isDestroyed() || (browserHandoffDialog != null && browserHandoffDialog.isShowing())) return;
+        browserHandoffDialog = new AlertDialog.Builder(this)
+                .setTitle(forSignIn ? "Continue in a browser tab?" : "Open in a browser tab?")
+                .setMessage("Open " + page.getHost() + " in a browser tab. "
+                        + (forSignIn ? "Start sign-in again in the tab and keep it open to use the signed-in site. " : "")
+                        + "Close the tab to return to this page in FS Browser.")
+                .setPositiveButton("Open site", (dialog, button) -> openInExternalBrowser(page))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void openInExternalBrowser(URI page) {
+        Uri url = Uri.parse(page.toASCIIString());
+        String provider = CustomTabsClient.getPackageName(this, null);
+        if (provider != null) {
+            CustomTabsIntent tab = new CustomTabsIntent.Builder().setShowTitle(true).build();
+            tab.intent.setPackage(provider);
+            try {
+                tab.launchUrl(this, url);
+                return;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                // A browser without a working Custom Tabs provider can still open the site.
+            }
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW, url);
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        // Resolve web browsers explicitly so verified app links do not change the sign-in destination.
+        intent.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER));
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(this, "No compatible browser is available.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void loadFsHome() {
@@ -583,7 +671,7 @@ public class BrowserActivity extends Activity {
 
         UiTheme.add(this, box, UiTheme.text(this, "FS BROWSER UI CUSTOMIZATION", 13, UiTheme.ORANGE, true), 4);
         UiTheme.add(this, box, UiTheme.text(this,
-                "Customize home wallpaper and top/bottom panel offsets. Scroll down to roll up the top bar; double-tap the screen to roll it back out.",
+                "Customize home wallpaper and top/bottom panel offsets. Swipe up to hide the top bar. Swipe down or double-tap to bring it back.",
                 11, UiTheme.TEXT_MUTED, false), 12);
 
         // Home Page Wallpaper section
@@ -851,7 +939,6 @@ public class BrowserActivity extends Activity {
             }
         }
 
-        int topClearancePx = 112 + getTopPanelOffsetDp();
         int bottomOffsetPx = getQuickPanelBottomOffsetDp();
         boolean openByDefault = isQuickPanelDefaultExpanded();
         String wpB64 = loadWallpaperBase64();
@@ -867,7 +954,7 @@ public class BrowserActivity extends Activity {
                 + "<style>"
                 + "*{box-sizing:border-box;}"
                 + "html,body{min-height:100vh;}"
-                + "body{margin:0;padding:" + topClearancePx + "px 16px " + (bottomOffsetPx + 84) + "px 16px;" + bgCss + "color:#F5F7FA;font-family:system-ui,sans-serif;color-scheme:dark;}"
+                + "body{margin:0;padding:12px 16px " + (bottomOffsetPx + 84) + "px 16px;" + bgCss + "color:#F5F7FA;font-family:system-ui,sans-serif;color-scheme:dark;}"
                 + ".logo{font-size:21px;font-weight:800;letter-spacing:0.6px;color:#F5F7FA;text-shadow:0 2px 10px rgba(0,0,0,0.65);}"
                 + ".logo span{color:#FF6200;}"
                 + ".sub{font-size:11px;color:#94A3B8;margin-top:4px;margin-bottom:12px;}"
@@ -1233,6 +1320,8 @@ public class BrowserActivity extends Activity {
     protected void onDestroy() {
         webBrainCompanion.close();
         handler.removeCallbacksAndMessages(null);
+        if (topChromeAnimator != null) topChromeAnimator.cancel();
+        if (browserHandoffDialog != null) browserHandoffDialog.dismiss();
         if (privateMode) {
             wipeBrowsingData();
         }
