@@ -2,6 +2,7 @@ package com.codelinecore.forgesentinel
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -9,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.LocalSize
@@ -32,6 +34,7 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -110,6 +113,7 @@ class FsHubWidget : GlanceAppWidget() {
         val KEY_CAL_MONTH_OFFSET = intPreferencesKey("hub_cal_month_offset")
         val PARAM_DELTA = ActionParameters.Key<Int>("hub_delta")
         val PARAM_TARGET_INDEX = ActionParameters.Key<Int>("hub_target_index")
+        val PARAM_DOUBLE_TAP = ActionParameters.Key<Boolean>("hub_double_tap")
         val PARAM_CAL_DELTA = ActionParameters.Key<Int>("hub_cal_delta")
     }
 
@@ -165,7 +169,8 @@ class FsHubWidget : GlanceAppWidget() {
                         .padding(10.dp)
                 ) {
                     val navigationHeight = 28.dp
-                    // Side-switch navigation header: ‹  [Tab1] [Tab2] [Tab3]  ›
+                    val footerHeight = 40.dp
+                    val bodyHeight = LocalSize.current.height - 22.dp - navigationHeight - footerHeight - 10.dp
                     Row(
                         modifier = GlanceModifier.fillMaxWidth().height(navigationHeight),
                         verticalAlignment = Alignment.CenterVertically
@@ -265,57 +270,81 @@ class FsHubWidget : GlanceAppWidget() {
 
                     Spacer(GlanceModifier.height(6.dp))
 
-                    // Active widget page body
-                    when (activeKey) {
-                        WidgetAppearancePrefs.WIDGET_CALENDAR -> {
-                            val calMonthOffset = prefs[KEY_CAL_MONTH_OFFSET] ?: 0
-                            val hubSize = LocalSize.current
-                            FsSpanningCalendarWidgetBody(
-                                data = data.calendar,
-                                monthOffset = calMonthOffset,
-                                contentSize = DpSize(
-                                    hubSize.width - 22.dp,
-                                    hubSize.height - 22.dp - navigationHeight - 6.dp
-                                ),
-                                onPrevMonth = actionRunCallback<FsHubCalMonthAction>(
-                                    actionParametersOf(PARAM_CAL_DELTA to -1)
-                                ),
-                                onNextMonth = actionRunCallback<FsHubCalMonthAction>(
-                                    actionParametersOf(PARAM_CAL_DELTA to 1)
-                                ),
-                                onResetToday = actionRunCallback<FsHubCalMonthAction>(
-                                    actionParametersOf(PARAM_CAL_DELTA to 0)
-                                ),
-                                openCalendarIntent = openCalendarIntent,
-                                quickAddIntent = quickAddCalendarIntent,
-                                compactHeader = true
-                            )
+                    Box(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                        // Active widget page body
+                        when (activeKey) {
+                            WidgetAppearancePrefs.WIDGET_CALENDAR -> {
+                                val calMonthOffset = prefs[KEY_CAL_MONTH_OFFSET] ?: 0
+                                val hubSize = LocalSize.current
+                                FsSpanningCalendarWidgetBody(
+                                    data = data.calendar,
+                                    monthOffset = calMonthOffset,
+                                    contentSize = DpSize(
+                                        hubSize.width - 22.dp,
+                                        bodyHeight
+                                    ),
+                                    onPrevMonth = actionRunCallback<FsHubCalMonthAction>(
+                                        actionParametersOf(PARAM_CAL_DELTA to -1)
+                                    ),
+                                    onNextMonth = actionRunCallback<FsHubCalMonthAction>(
+                                        actionParametersOf(PARAM_CAL_DELTA to 1)
+                                    ),
+                                    onResetToday = actionRunCallback<FsHubCalMonthAction>(
+                                        actionParametersOf(PARAM_CAL_DELTA to 0)
+                                    ),
+                                    openCalendarIntent = openCalendarIntent,
+                                    quickAddIntent = quickAddCalendarIntent,
+                                    compactHeader = true
+                                )
+                            }
+                            WidgetAppearancePrefs.WIDGET_BUDGET -> {
+                                HubBudgetPage(
+                                    currency = data.currency,
+                                    spent = data.spent,
+                                    left = (data.limit - data.spent).coerceAtLeast(0.0),
+                                    progress = if (data.limit > 0) (data.spent / data.limit).toFloat().coerceIn(0f, 1f) else 0f,
+                                    isHidden = data.budgetHidden,
+                                    chipBg = chipBg,
+                                    openIntent = openBudgetIntent,
+                                    addIntent = addBudgetIntent
+                                )
+                            }
+                            WidgetAppearancePrefs.WIDGET_BIBLE -> {
+                                BibleVerseWidgetBody(data.bible, bibleIntent, bodyHeight)
+                            }
+                            WidgetAppearancePrefs.WIDGET_NOTEBOOK -> {
+                                HubNotebookPage(
+                                    entries = data.notes,
+                                    chipBg = chipBg,
+                                    addIntent = addNoteIntent
+                                )
+                            }
                         }
-                        WidgetAppearancePrefs.WIDGET_BUDGET -> {
-                            HubBudgetPage(
-                                currency = data.currency,
-                                spent = data.spent,
-                                left = (data.limit - data.spent).coerceAtLeast(0.0),
-                                progress = if (data.limit > 0) (data.spent / data.limit).toFloat().coerceIn(0f, 1f) else 0f,
-                                isHidden = data.budgetHidden,
-                                chipBg = chipBg,
-                                openIntent = openBudgetIntent,
-                                addIntent = addBudgetIntent
-                            )
-                        }
-                        WidgetAppearancePrefs.WIDGET_BIBLE -> {
-                            BibleVerseWidgetBody(data.bible, bibleIntent)
-                        }
-                        WidgetAppearancePrefs.WIDGET_NOTEBOOK -> {
-                            HubNotebookPage(
-                                entries = data.notes,
-                                chipBg = chipBg,
-                                addIntent = addNoteIntent
-                            )
-                        }
+                    }
+
+                    Spacer(GlanceModifier.height(4.dp))
+                    Row(GlanceModifier.fillMaxWidth().height(footerHeight)) {
+                        HubDoubleTapZone("‹ Previous", -1, chipBg, GlanceModifier.defaultWeight())
+                        Spacer(GlanceModifier.width(4.dp))
+                        HubDoubleTapZone("Next ›", 1, chipBg, GlanceModifier.defaultWeight())
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun HubDoubleTapZone(label: String, delta: Int, background: Color, modifier: GlanceModifier) {
+        Box(
+            modifier.fillMaxHeight().background(background).cornerRadius(9.dp)
+                .clickable(
+                    actionRunCallback<FsHubSwitchAction>(
+                        actionParametersOf(PARAM_DELTA to delta, PARAM_DOUBLE_TAP to true)
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, style = TextStyle(color = ColorProvider(HubText), fontSize = 11.sp), maxLines = 1)
         }
     }
 
@@ -444,18 +473,36 @@ class FsHubWidget : GlanceAppWidget() {
 }
 
 class FsHubSwitchAction : ActionCallback {
+    private companion object {
+        val pendingSide = intPreferencesKey("hub_pending_tap_side")
+        val pendingTime = longPreferencesKey("hub_pending_tap_time")
+    }
+
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val now = SystemClock.elapsedRealtime()
         val count = WidgetAppearancePrefs.getHubOrder(context).size.coerceAtLeast(1)
         val target = parameters[FsHubWidget.PARAM_TARGET_INDEX]
         val delta = parameters[FsHubWidget.PARAM_DELTA] ?: 0
+        val doubleTap = parameters[FsHubWidget.PARAM_DOUBLE_TAP] == true
+        var changed = false
         updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-            val current = prefs[FsHubWidget.KEY_ACTIVE_INDEX] ?: 0
-            val next = target ?: (((current + delta) % count) + count) % count
             prefs.toMutablePreferences().apply {
-                this[FsHubWidget.KEY_ACTIVE_INDEX] = next
+                val previousTime = this[pendingTime]
+                val complete = previousTime != null &&
+                    HubTapPair.matches(this[pendingSide] ?: 0, previousTime, delta, now)
+                if (doubleTap && !complete) {
+                    this[pendingSide] = delta
+                    this[pendingTime] = now
+                } else {
+                    remove(pendingSide)
+                    remove(pendingTime)
+                    val current = this[FsHubWidget.KEY_ACTIVE_INDEX] ?: 0
+                    this[FsHubWidget.KEY_ACTIVE_INDEX] = Math.floorMod(target ?: (current + delta), count)
+                    changed = true
+                }
             }
         }
-        FsHubWidget().update(context, glanceId)
+        if (changed) FsHubWidget().update(context, glanceId)
     }
 }
 
