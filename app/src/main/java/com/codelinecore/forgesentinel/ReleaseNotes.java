@@ -16,6 +16,12 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(75, "0.75", List.of(
+                    new Change("Added", "Double-tap the lower left or lower right half of the Hub widget to switch panels."),
+                    new Change("Added", "The Hub has a swipeable view and a Bible tab. FS Bible is also available as a standalone daily verse widget."),
+                    new Change("Fixed", "Quick Note keeps Save and Cancel above the keyboard."),
+                    new Change("Fixed", "FS Browser resizes websites as its toolbar moves and supports browser-powered sign-in pop-outs.")
+            )),
             new Release(74, "0.74", List.of(
                     new Change("Fixed", "FS Calendar and the Hub calendar now render crisp text and circular date badges at each widget size."),
                     new Change("Improved", "Expanded widgets show more event rows, and the shortest Hub layouts show an event summary.")
