@@ -48,6 +48,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class BrowserActivity extends Activity {
     static final String EXTRA_OPEN_URL = "open_url";
     private static final String FS_HOME_URL = "fs://home";
+    private static final int REQ_PICK_WALLPAPER = 7301;
+    private static final String WALLPAPER_FILE_NAME = "fs_browser_wallpaper.jpg";
 
     private final WebBrainCompanion webBrainCompanion = new WebBrainCompanion(this);
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -322,6 +324,9 @@ public class BrowserActivity extends Activity {
                 super.onPageFinished(view, url);
                 if (url != null && !url.startsWith("fs://")) {
                     scanPageForMedia(null);
+                    if ((url.startsWith("http://") || url.startsWith("https://")) && isAutoTranslateEnabled()) {
+                        translateWebViewPage(view, false);
+                    }
                 }
             }
         });
@@ -490,21 +495,143 @@ public class BrowserActivity extends Activity {
         return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getBoolean("quick_panel_default_expanded", false);
     }
 
+    private int getWallpaperDimPercent() {
+        return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getInt("wallpaper_dim_pct", 55);
+    }
+
+    private java.io.File getWallpaperFile() {
+        return new java.io.File(getFilesDir(), WALLPAPER_FILE_NAME);
+    }
+
+    private void pickBrowserWallpaper() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("image/*");
+        startActivityForResult(pick, REQ_PICK_WALLPAPER);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_WALLPAPER && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            saveWallpaperFromUri(data.getData());
+        }
+    }
+
+    private void saveWallpaperFromUri(Uri uri) {
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return;
+            android.graphics.Bitmap decoded = android.graphics.BitmapFactory.decodeStream(in);
+            if (decoded == null) {
+                Toast.makeText(this, "Could not decode image.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            int maxDim = 1440;
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            android.graphics.Bitmap scaled = decoded;
+            if (w > maxDim || h > maxDim) {
+                float ratio = Math.min((float) maxDim / w, (float) maxDim / h);
+                scaled = android.graphics.Bitmap.createScaledBitmap(
+                        decoded, Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)), true);
+                if (scaled != decoded) decoded.recycle();
+            }
+            java.io.File outFile = getWallpaperFile();
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, fos);
+            }
+            scaled.recycle();
+            Toast.makeText(this, "FS Browser wallpaper updated!", Toast.LENGTH_SHORT).show();
+            String cur = webView != null ? webView.getUrl() : null;
+            if (cur == null || cur.startsWith("fs://") || "about:blank".equals(cur)) {
+                loadFsHome();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Wallpaper save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String loadWallpaperBase64() {
+        java.io.File f = getWallpaperFile();
+        if (!f.exists() || f.length() <= 0) return null;
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f);
+             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) >= 0) bos.write(buf, 0, n);
+            return android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private void showBrowserUiSettingsDialog() {
         android.content.SharedPreferences prefs = getSharedPreferences("fs_browser_ui", MODE_PRIVATE);
         final int[] topOffsetDp = {getTopPanelOffsetDp()};
         final int[] bottomOffsetDp = {getQuickPanelBottomOffsetDp()};
+        final int[] dimPct = {getWallpaperDimPercent()};
         final boolean[] startExpanded = {isQuickPanelDefaultExpanded()};
+        final String[] selectedLangCode = {getPreferredLanguageCode()};
+        final boolean[] autoTranslate = {isAutoTranslateEnabled()};
 
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         LinearLayout box = UiTheme.vertical(this);
         box.setBackgroundColor(UiTheme.CARD);
         int pad = UiTheme.dp(this, 16);
         box.setPadding(pad, pad, pad, pad);
+        scroll.addView(box);
 
         UiTheme.add(this, box, UiTheme.text(this, "FS BROWSER UI CUSTOMIZATION", 13, UiTheme.ORANGE, true), 4);
         UiTheme.add(this, box, UiTheme.text(this,
-                "Customize top & bottom panel offsets to avoid any button clashes with system status or navigation bars. Scroll down to roll up the top bar; double-tap the screen to roll it back out.",
+                "Customize home wallpaper and top/bottom panel offsets. Scroll down to roll up the top bar; double-tap the screen to roll it back out.",
                 11, UiTheme.TEXT_MUTED, false), 12);
+
+        // Home Page Wallpaper section
+        final AlertDialog[] dlgHolder = new AlertDialog[1];
+        boolean hasWp = getWallpaperFile().exists();
+        LinearLayout wpHdr = UiTheme.horizontal(this);
+        wpHdr.addView(UiTheme.text(this, "Home Page Wallpaper", 12, UiTheme.TEXT_PRIMARY, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wpHdr.addView(UiTheme.badge(this, hasWp ? "CUSTOM" : "DEFAULT", hasWp ? UiTheme.GREEN : UiTheme.TEXT_MUTED));
+        UiTheme.add(this, box, wpHdr, 6);
+
+        UiTheme.add(this, box, UiTheme.row2(this,
+                UiTheme.primaryButton(this, "Choose Wallpaper", () -> {
+                    if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                    pickBrowserWallpaper();
+                }),
+                UiTheme.secondaryButton(this, "Clear Wallpaper", () -> {
+                    getWallpaperFile().delete();
+                    Toast.makeText(this, "Wallpaper cleared", Toast.LENGTH_SHORT).show();
+                    if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                    String cur = webView != null ? webView.getUrl() : null;
+                    if (cur == null || cur.startsWith("fs://") || "about:blank".equals(cur)) {
+                        loadFsHome();
+                    }
+                })), 10);
+
+        LinearLayout dimHdr = UiTheme.horizontal(this);
+        dimHdr.addView(UiTheme.text(this, "Wallpaper Dark Overlay", 12, UiTheme.TEXT_PRIMARY, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView dimBadge = UiTheme.badge(this, dimPct[0] + "%", UiTheme.ORANGE);
+        dimHdr.addView(dimBadge);
+        UiTheme.add(this, box, dimHdr, 6);
+
+        android.widget.SeekBar dimSb = new android.widget.SeekBar(this);
+        dimSb.setMax(90);
+        dimSb.setProgress(dimPct[0]);
+        dimSb.setProgressTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        dimSb.setThumbTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        dimSb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
+                dimPct[0] = Math.max(15, progress);
+                UiTheme.updateBadge(BrowserActivity.this, dimBadge, dimPct[0] + "%", UiTheme.ORANGE);
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar seekBar) {}
+        });
+        UiTheme.add(this, box, dimSb, 12);
 
         // Top Panel Offset Adjustment
         LinearLayout topOffHdr = UiTheme.horizontal(this);
@@ -561,25 +688,153 @@ public class BrowserActivity extends Activity {
         expandCb.setButtonTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
         expandCb.setChecked(startExpanded[0]);
         expandCb.setOnCheckedChangeListener((v, checked) -> startExpanded[0] = checked);
-        UiTheme.add(this, box, expandCb, 4);
+        UiTheme.add(this, box, expandCb, 12);
 
-        new AlertDialog.Builder(this)
-                .setView(box)
+        // Language & Auto-Translate section
+        UiTheme.add(this, box, UiTheme.text(this, "LANGUAGE & AUTO-TRANSLATE", 13, UiTheme.ORANGE, true), 4);
+        LinearLayout langHdr = UiTheme.horizontal(this);
+        langHdr.addView(UiTheme.text(this, "Preferred Language", 12, UiTheme.TEXT_PRIMARY, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView langBadge = UiTheme.badge(this, getLanguageDisplayName(selectedLangCode[0]), UiTheme.ORANGE);
+        langHdr.addView(langBadge);
+        UiTheme.add(this, box, langHdr, 6);
+
+        UiTheme.add(this, box, UiTheme.row2(this,
+                UiTheme.secondaryButton(this, "Choose Language", () -> {
+                    int currentIdx = 0;
+                    for (int i = 0; i < BROWSER_LANG_CODES.length; i++) {
+                        if (BROWSER_LANG_CODES[i].equalsIgnoreCase(selectedLangCode[0])) {
+                            currentIdx = i;
+                            break;
+                        }
+                    }
+                    new AlertDialog.Builder(this)
+                            .setTitle("Preferred Browser Language")
+                            .setSingleChoiceItems(BROWSER_LANG_NAMES, currentIdx, (ld, which) -> {
+                                selectedLangCode[0] = BROWSER_LANG_CODES[which];
+                                UiTheme.updateBadge(BrowserActivity.this, langBadge, BROWSER_LANG_NAMES[which], UiTheme.ORANGE);
+                                ld.dismiss();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                }),
+                UiTheme.primaryButton(this, "Translate Page Now", () -> {
+                    prefs.edit()
+                            .putString("browser_language", selectedLangCode[0])
+                            .putBoolean("auto_translate_pages", autoTranslate[0])
+                            .apply();
+                    if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                    if (webView != null) translateWebViewPage(webView, true);
+                })), 8);
+
+        android.widget.CheckBox autoTrCb = new android.widget.CheckBox(this);
+        autoTrCb.setText("Auto-translate pages in a different language");
+        autoTrCb.setTextColor(UiTheme.TEXT_PRIMARY);
+        autoTrCb.setTextSize(12f);
+        autoTrCb.setButtonTintList(android.content.res.ColorStateList.valueOf(UiTheme.ORANGE));
+        autoTrCb.setChecked(autoTranslate[0]);
+        autoTrCb.setOnCheckedChangeListener((v, checked) -> autoTranslate[0] = checked);
+        UiTheme.add(this, box, autoTrCb, 4);
+
+        dlgHolder[0] = new AlertDialog.Builder(this)
+                .setView(scroll)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save & Apply", (d, w) -> {
                     prefs.edit()
                             .putInt("top_panel_offset_dp", topOffsetDp[0])
                             .putInt("quick_panel_bottom_offset_dp", bottomOffsetDp[0])
+                            .putInt("wallpaper_dim_pct", dimPct[0])
                             .putBoolean("quick_panel_default_expanded", startExpanded[0])
+                            .putString("browser_language", selectedLangCode[0])
+                            .putBoolean("auto_translate_pages", autoTranslate[0])
                             .apply();
                     applyTopChromeOffset();
                     String cur = webView != null ? webView.getUrl() : null;
                     if (cur == null || cur.startsWith("fs://") || "about:blank".equals(cur)) {
                         loadFsHome();
+                    } else if (autoTranslate[0] && (cur.startsWith("http://") || cur.startsWith("https://"))) {
+                        translateWebViewPage(webView, false);
                     }
-                    Toast.makeText(this, "Saved offsets (Top: " + topOffsetDp[0] + "dp, Bottom: " + bottomOffsetDp[0] + "dp)", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Browser settings saved (" + getLanguageDisplayName(selectedLangCode[0]) + ")", Toast.LENGTH_SHORT).show();
                 })
-                .show();
+                .create();
+        dlgHolder[0].show();
+    }
+
+    private static final String[] BROWSER_LANG_CODES = {
+            "en", "es", "fr", "de", "it", "pt", "nl", "pl", "ru", "ar",
+            "tr", "hi", "id", "vi", "th", "tl", "ja", "ko", "zh-CN", "zh-TW"
+    };
+    private static final String[] BROWSER_LANG_NAMES = {
+            "English", "Español (Spanish)", "Français (French)", "Deutsch (German)",
+            "Italiano (Italian)", "Português (Portuguese)", "Nederlands (Dutch)", "Polski (Polish)",
+            "Русский (Russian)", "العربية (Arabic)", "Türkçe (Turkish)", "हिन्दी (Hindi)",
+            "Bahasa Indonesia", "Tiếng Việt (Vietnamese)", "ไทย (Thai)", "Filipino (Tagalog)",
+            "日本語 (Japanese)", "한국어 (Korean)", "简体中文 (Chinese Simplified)", "繁體中文 (Chinese Traditional)"
+    };
+
+    private String getPreferredLanguageCode() {
+        return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getString("browser_language", "en");
+    }
+
+    private boolean isAutoTranslateEnabled() {
+        return getSharedPreferences("fs_browser_ui", MODE_PRIVATE).getBoolean("auto_translate_pages", true);
+    }
+
+    private static String getLanguageDisplayName(String code) {
+        for (int i = 0; i < BROWSER_LANG_CODES.length; i++) {
+            if (BROWSER_LANG_CODES[i].equalsIgnoreCase(code)) return BROWSER_LANG_NAMES[i];
+        }
+        return "English";
+    }
+
+    private void translateWebViewPage(WebView view, boolean force) {
+        if (view == null) return;
+        String targetCode = getPreferredLanguageCode();
+        String targetName = getLanguageDisplayName(targetCode).replace("'", "\\'");
+        String js = "(function(){"
+                + "var target='" + targetCode + "';"
+                + "var targetBase=target.toLowerCase().split('-')[0];"
+                + "var force=" + (force ? "true" : "false") + ";"
+                + "var docLang=(document.documentElement.lang||'').toLowerCase().split('-')[0];"
+                + "if(!force && docLang && docLang===targetBase) return;"
+                + "if(window.__fsTranslating) return; window.__fsTranslating=true;"
+                + "var skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,CODE:1,PRE:1,TEXTAREA:1,INPUT:1,SELECT:1,SVG:1};"
+                + "var nodes=[]; var orig=[];"
+                + "var w=document.createTreeWalker(document.body||document.documentElement,NodeFilter.SHOW_TEXT,null,false);"
+                + "var n; while((n=w.nextNode()) && nodes.length<350){"
+                + "  if(!n.parentElement || skip[n.parentElement.tagName]) continue;"
+                + "  var t=(n.nodeValue||'').trim();"
+                + "  if(t.length<2 || /^[0-9\\s\\W]+$/.test(t)) continue;"
+                + "  nodes.push(n); orig.push(n.nodeValue);"
+                + "}"
+                + "if(!nodes.length){window.__fsTranslating=false;return;}"
+                + "function showPill(){"
+                + "  var old=document.getElementById('__fs_tr_pill'); if(old) old.remove();"
+                + "  var p=document.createElement('div'); p.id='__fs_tr_pill';"
+                + "  p.style.cssText='position:fixed;bottom:14px;right:14px;z-index:2147483647;background:#14181F;color:#F5F7FA;border:1px solid #FF6B00;border-radius:999px;padding:7px 12px;font:600 12px sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.45);display:flex;gap:8px;align-items:center;';"
+                + "  p.innerHTML='<span>Translated to " + targetName + "</span><button id=\"__fs_tr_orig\" style=\"background:#FF6B00;color:#000;border:none;border-radius:999px;padding:3px 9px;font:700 11px sans-serif;cursor:pointer;\">Original</button>';"
+                + "  document.body.appendChild(p);"
+                + "  document.getElementById('__fs_tr_orig').onclick=function(){for(var i=0;i<nodes.length;i++){try{nodes[i].nodeValue=orig[i];}catch(e){}} p.remove();};"
+                + "}"
+                + "var batchSize=25; var idx=0; var changed=false;"
+                + "function nextBatch(){"
+                + "  if(idx>=nodes.length){window.__fsTranslating=false; if(changed) showPill(); return;}"
+                + "  var slice=nodes.slice(idx, idx+batchSize);"
+                + "  var joined=slice.map(function(nd){return nd.nodeValue.replace(/\\n/g,' ');}).join('\\n');"
+                + "  var url='https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl='+encodeURIComponent(target)+'&dt=t&q='+encodeURIComponent(joined);"
+                + "  fetch(url).then(function(r){return r.json();}).then(function(d){"
+                + "    var srcLang=(d && d[2])?String(d[2]).toLowerCase().split('-')[0]:'';"
+                + "    if(!force && idx===0 && srcLang && srcLang===targetBase){window.__fsTranslating=false;return;}"
+                + "    var out=''; if(d && d[0]){for(var k=0;k<d[0].length;k++){if(d[0][k] && d[0][k][0]) out+=d[0][k][0];}}"
+                + "    var lines=out.split('\\n');"
+                + "    for(var j=0;j<slice.length && j<lines.length;j++){if(lines[j] && lines[j].trim()){slice[j].nodeValue=lines[j]; changed=true;}}"
+                + "    idx+=batchSize; nextBatch();"
+                + "  }).catch(function(){window.__fsTranslating=false;});"
+                + "}"
+                + "nextBatch();"
+                + "})();";
+        view.evaluateJavascript(js, null);
     }
 
     private String buildFsHomeHtml() {
@@ -599,17 +854,26 @@ public class BrowserActivity extends Activity {
         int topClearancePx = 112 + getTopPanelOffsetDp();
         int bottomOffsetPx = getQuickPanelBottomOffsetDp();
         boolean openByDefault = isQuickPanelDefaultExpanded();
+        String wpB64 = loadWallpaperBase64();
+        float dimAlpha = getWallpaperDimPercent() / 100f;
+        String bgCss = (wpB64 != null)
+                ? "background:linear-gradient(rgba(11,13,16," + String.format(java.util.Locale.US, "%.2f", dimAlpha)
+                + "),rgba(11,13,16," + String.format(java.util.Locale.US, "%.2f", Math.min(0.95f, dimAlpha + 0.15f))
+                + ")),url('data:image/jpeg;base64," + wpB64 + "') center/cover no-repeat fixed;background-color:#0B0D10;"
+                : "background:#0B0D10;";
+        String cardBgCss = (wpB64 != null) ? "rgba(20,24,31,0.82)" : "#14181F";
 
         return "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/>"
                 + "<style>"
                 + "*{box-sizing:border-box;}"
-                + "body{margin:0;padding:" + topClearancePx + "px 16px " + (bottomOffsetPx + 84) + "px 16px;background:#0B0D10;color:#F5F7FA;font-family:system-ui,sans-serif;color-scheme:dark;}"
-                + ".logo{font-size:21px;font-weight:800;letter-spacing:0.6px;color:#F5F7FA;}"
+                + "html,body{min-height:100vh;}"
+                + "body{margin:0;padding:" + topClearancePx + "px 16px " + (bottomOffsetPx + 84) + "px 16px;" + bgCss + "color:#F5F7FA;font-family:system-ui,sans-serif;color-scheme:dark;}"
+                + ".logo{font-size:21px;font-weight:800;letter-spacing:0.6px;color:#F5F7FA;text-shadow:0 2px 10px rgba(0,0,0,0.65);}"
                 + ".logo span{color:#FF6200;}"
                 + ".sub{font-size:11px;color:#94A3B8;margin-top:4px;margin-bottom:12px;}"
                 + ".pills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;}"
-                + ".pill{font-size:10px;font-weight:700;padding:4px 9px;border-radius:8px;background:#14181F;border:1px solid #2A313D;color:#4ADE80;}"
-                + ".card{background:#14181F;border:1px solid #2A313D;border-radius:14px;padding:12px;margin-bottom:10px;}"
+                + ".pill{font-size:10px;font-weight:700;padding:4px 9px;border-radius:8px;background:" + cardBgCss + ";border:1px solid #2A313D;color:#4ADE80;backdrop-filter:blur(8px);}"
+                + ".card{background:" + cardBgCss + ";border:1px solid #2A313D;border-radius:14px;padding:12px;margin-bottom:10px;backdrop-filter:blur(10px);}"
                 + ".lbl{font-size:10px;font-weight:700;color:#94A3B8;margin-bottom:6px;letter-spacing:0.7px;}"
                 + ".search{display:flex;gap:8px;}"
                 + "input{flex:1;min-width:0;padding:10px 12px;border-radius:10px;border:1px solid #2A313D;background:#1E242E;color:#F5F7FA;font-size:13px;}"

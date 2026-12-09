@@ -16,6 +16,12 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(71, "0.71", List.of(
+                    new Change("Added", "Google Calendar–style 6×7 Month Grid on FS Calendar widget with orange Today highlight, cyan event dots, and next-event countdown footer."),
+                    new Change("Added", "FS All-in-One Hub Widget combining FS Calendar, FS Budgeting, and FS Notebook in one switchable widget with side-switch arrows, tappable tabs, and customizable widget order under Widget Settings."),
+                    new Change("Added", "FS Browser Language Settings (20 languages) and automatic foreign-page Auto-Translate with a 1-tap Original toggle pill."),
+                    new Change("Added", "Custom Home Page Wallpaper in FS Browser (⚙ Settings → Choose Wallpaper / Clear Wallpaper) with adjustable Dark Overlay (15%–90%) and frosted glass cards.")
+            )),
             new Release(70, "0.70", List.of(
                     new Change("Improved", "FS Browser full chrome overhaul: single ☰ Menu toggle for bookmarks/FS TUBE/AI/Downloads, compact roll-up Quick Access drawer, customizable Top Panel Offset (0–80 dp) & Bottom Panel Offset (0–120 dp) under ⚙ Settings, smooth roll-up on scroll down, and double-tap screen to smoothly roll the top bar back out."),
                     new Change("Fixed", "Holy Bible Samsung Ultra edge-to-edge button clearance — extended top and bottom bars cleanly past system status/gesture bars with smooth auto-rolling hide on scroll down and reveal on scroll up."),
