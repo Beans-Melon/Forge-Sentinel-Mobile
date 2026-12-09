@@ -33,7 +33,6 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.codelinecore.forgesentinel.WidgetAppearancePrefs
-import com.codelinecore.forgesentinel.fscalendar.data.local.CalendarEventEntity
 import com.codelinecore.forgesentinel.fscalendar.data.local.CalendarSettingsEntity
 import com.codelinecore.forgesentinel.fscalendar.data.local.EventCategory
 import com.codelinecore.forgesentinel.fscalendar.data.local.FsCalendarDatabase
