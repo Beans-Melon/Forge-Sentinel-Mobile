@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,9 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -35,12 +40,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
@@ -57,6 +64,7 @@ class WidgetQuickAddNotebookActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             QuickAddNotebookOverlay(
                 onDismiss = { finish() },
@@ -92,10 +100,10 @@ private fun QuickAddNotebookOverlay(
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
 
-    var title by remember { mutableStateOf("") }
-    var body by remember { mutableStateOf("") }
-    var isPinned by remember { mutableStateOf(true) }
-    var reminderMin by remember { mutableStateOf<Int?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf("") }
+    var isPinned by rememberSaveable { mutableStateOf(true) }
+    var reminderMin by rememberSaveable { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -111,113 +119,123 @@ private fun QuickAddNotebookOverlay(
         cursorColor = Color(0xFFFF6200)
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .clickable { onDismiss() },
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .clickable(enabled = false) {},
-            shape = RoundedCornerShape(20.dp),
-            color = Color(0xFF14181F),
-            border = BorderStroke(1.dp, Color(0xFF2A313D))
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.matchParentSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable { onDismiss() }
+        )
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF14181F),
+                border = BorderStroke(1.dp, Color(0xFF2A313D))
             ) {
-                Text(
-                    text = "FS NOTEBOOK • QUICK NOTE",
-                    color = Color(0xFFFF6B00),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                )
+                Column {
+                    // The action row is measured first so it stays above the IME even on short screens.
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 18.dp, top = 16.dp, end = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "FS NOTEBOOK • QUICK NOTE",
+                            color = Color(0xFFFF6B00),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
 
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Title") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                )
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                        )
 
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { body = it },
-                    label = { Text("Note details…") },
-                    minLines = 3,
-                    maxLines = 5,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                        OutlinedTextField(
+                            value = body,
+                            onValueChange = { body = it },
+                            label = { Text("Note details…") },
+                            minLines = 2,
+                            maxLines = 5,
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
-                // Quick reminder presets
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(null to "No Reminder", 30 to "In 30m", 60 to "In 1h", 180 to "In 3h", 1440 to "Tomorrow").forEach { (mins, label) ->
-                        val active = reminderMin == mins
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) Color(0xFFFF6B00).copy(alpha = 0.22f) else Color(0xFF14181F),
-                            border = BorderStroke(1.dp, if (active) Color(0xFFFF6B00) else Color(0xFF283140)),
-                            modifier = Modifier.clickable { reminderMin = mins }
+                        // Quick reminder presets
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = label,
-                                color = if (active) Color(0xFFFF6B00) else Color(0xFF8B93A4),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            listOf(null to "No Reminder", 30 to "In 30m", 60 to "In 1h", 180 to "In 3h", 1440 to "Tomorrow").forEach { (mins, label) ->
+                                val active = reminderMin == mins
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) Color(0xFFFF6B00).copy(alpha = 0.22f) else Color(0xFF14181F),
+                                    border = BorderStroke(1.dp, if (active) Color(0xFFFF6B00) else Color(0xFF283140)),
+                                    modifier = Modifier.clickable { reminderMin = mins }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (active) Color(0xFFFF6B00) else Color(0xFF8B93A4),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Pin to Widget", color = Color(0xFFF5F7FA), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Switch(
+                                checked = isPinned,
+                                onCheckedChange = { isPinned = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFFFF6B00))
                             )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Pin to Widget", color = Color(0xFFF5F7FA), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Switch(
-                        checked = isPinned,
-                        onCheckedChange = { isPinned = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFFFF6B00))
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = Color(0xFF8B93A4))
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (title.isNotBlank() || body.isNotBlank()) {
-                                scope.launch(Dispatchers.IO) {
-                                    onSave(title, body, isPinned, reminderMin)
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6B00))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Save Note", color = Color.Black, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancel", color = Color(0xFF8B93A4))
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (title.isNotBlank() || body.isNotBlank()) {
+                                    scope.launch(Dispatchers.IO) {
+                                        onSave(title, body, isPinned, reminderMin)
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6B00))
+                        ) {
+                            Text("Save Note", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
