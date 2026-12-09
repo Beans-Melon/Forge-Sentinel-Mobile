@@ -38,20 +38,21 @@ object CalendarWidgetBitmapRenderer {
         today: LocalDate,
         gridSizeDp: DpSize
     ): Bitmap {
-        val rawDensity = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val wDp = gridSizeDp.width.value.coerceIn(180f, 520f)
-        val hDp = gridSizeDp.height.value.coerceIn(150f, 680f)
+        val rawDensity = context.resources.displayMetrics.density.coerceIn(1.25f, 3.0f)
+        val wDp = gridSizeDp.width.value.coerceIn(160f, 900f)
+        val hDp = gridSizeDp.height.value.coerceIn(130f, 1000f)
 
-        // Cap total pixel budget to ~780k px (~3.1 MB ARGB_8888) so RemoteViews binder IPC never overflows
-        var scale = rawDensity.coerceAtMost(2.5f)
-        val maxPixels = 780_000f
+        // Strict IPC-safe pixel budget (~180k px = ~720 KB ARGB_8888) so Android's 1 MB Binder
+        // transaction buffer NEVER rejects the widget even at full-screen 5x7 / Tablet sizes.
+        var scale = rawDensity.coerceAtMost(2.0f)
+        val maxPixels = 180_000f
         val estPixels = (wDp * scale) * (hDp * scale)
         if (estPixels > maxPixels) {
             scale *= kotlin.math.sqrt(maxPixels / estPixels)
         }
 
-        val widthPx = (wDp * scale).roundToInt().coerceAtLeast(280)
-        val heightPx = (hDp * scale).roundToInt().coerceAtLeast(220)
+        val widthPx = (wDp * scale).roundToInt().coerceAtLeast(220)
+        val heightPx = (hDp * scale).roundToInt().coerceAtLeast(180)
         val dp = scale
 
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)

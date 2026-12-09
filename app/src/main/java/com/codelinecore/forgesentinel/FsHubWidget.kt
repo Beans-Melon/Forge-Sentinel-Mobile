@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -44,8 +46,8 @@ import com.codelinecore.forgesentinel.budget.BudgetDatabase
 import com.codelinecore.forgesentinel.budget.BudgetPreferences
 import com.codelinecore.forgesentinel.budget.WidgetQuickAddBudgetActivity
 import com.codelinecore.forgesentinel.fscalendar.ui.calendar.FsCalendarActivity
-import com.codelinecore.forgesentinel.fscalendar.widget.GoogleStyleCalendarContent
-import com.codelinecore.forgesentinel.fscalendar.widget.loadCalendarWidgetSnapshot
+import com.codelinecore.forgesentinel.fscalendar.widget.FsSpanningCalendarWidgetBody
+import com.codelinecore.forgesentinel.fscalendar.widget.loadCalendarWidgetData
 import com.codelinecore.forgesentinel.notebook.NotebookDatabase
 import com.codelinecore.forgesentinel.notebook.NotebookEntryEntity
 import com.codelinecore.forgesentinel.notebook.WidgetQuickAddNotebookActivity
@@ -69,8 +71,10 @@ class FsHubWidget : GlanceAppWidget() {
 
     companion object {
         val KEY_ACTIVE_INDEX = intPreferencesKey("hub_active_page_index")
+        val KEY_CAL_MONTH_OFFSET = intPreferencesKey("hub_cal_month_offset")
         val PARAM_DELTA = ActionParameters.Key<Int>("hub_delta")
         val PARAM_TARGET_INDEX = ActionParameters.Key<Int>("hub_target_index")
+        val PARAM_CAL_DELTA = ActionParameters.Key<Int>("hub_cal_delta")
     }
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
@@ -83,7 +87,7 @@ class FsHubWidget : GlanceAppWidget() {
         val chipBg = WidgetAppearancePrefs.withOpacity(HubChip, (opacity + 15).coerceAtMost(100))
 
         // Load data for all 3 embedded widgets
-        val calSnapshot = loadCalendarWidgetSnapshot(context)
+        val calData = loadCalendarWidgetData(context)
 
         val budgetPrefs = BudgetPreferences(context)
         val currency = budgetPrefs.getCurrency()
@@ -103,6 +107,10 @@ class FsHubWidget : GlanceAppWidget() {
 
         val openCalendarIntent = Intent(context, FsCalendarActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val quickAddCalendarIntent = Intent(context, FsCalendarActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(FsCalendarActivity.EXTRA_QUICK_ADD, true)
         }
         val openBudgetIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -232,10 +240,27 @@ class FsHubWidget : GlanceAppWidget() {
                     // Active widget page body
                     when (activeKey) {
                         WidgetAppearancePrefs.WIDGET_CALENDAR -> {
-                            GoogleStyleCalendarContent(
-                                snapshot = calSnapshot,
-                                openIntent = openCalendarIntent,
-                                showFooterEvent = true
+                            val calMonthOffset = prefs[KEY_CAL_MONTH_OFFSET] ?: 0
+                            val hubSize = LocalSize.current
+                            val calGridWidth = (hubSize.width - 22.dp).coerceAtLeast(160.dp)
+                            val calGridHeight = (hubSize.height - 92.dp).coerceAtLeast(130.dp)
+                            FsSpanningCalendarWidgetBody(
+                                context = context,
+                                data = calData,
+                                monthOffset = calMonthOffset,
+                                gridSizeDp = DpSize(calGridWidth, calGridHeight),
+                                onPrevMonth = actionRunCallback<FsHubCalMonthAction>(
+                                    actionParametersOf(PARAM_CAL_DELTA to -1)
+                                ),
+                                onNextMonth = actionRunCallback<FsHubCalMonthAction>(
+                                    actionParametersOf(PARAM_CAL_DELTA to 1)
+                                ),
+                                onResetToday = actionRunCallback<FsHubCalMonthAction>(
+                                    actionParametersOf(PARAM_CAL_DELTA to 0)
+                                ),
+                                openCalendarIntent = openCalendarIntent,
+                                quickAddIntent = quickAddCalendarIntent,
+                                compactHeader = true
                             )
                         }
                         WidgetAppearancePrefs.WIDGET_BUDGET -> {
@@ -397,6 +422,23 @@ class FsHubSwitchAction : ActionCallback {
             val next = target ?: (((current + delta) % count) + count) % count
             prefs.toMutablePreferences().apply {
                 this[FsHubWidget.KEY_ACTIVE_INDEX] = next
+            }
+        }
+        FsHubWidget().update(context, glanceId)
+    }
+}
+
+class FsHubCalMonthAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val delta = parameters[FsHubWidget.PARAM_CAL_DELTA] ?: 0
+        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+            prefs.toMutablePreferences().apply {
+                if (delta == 0) {
+                    this[FsHubWidget.KEY_CAL_MONTH_OFFSET] = 0
+                } else {
+                    val cur = this[FsHubWidget.KEY_CAL_MONTH_OFFSET] ?: 0
+                    this[FsHubWidget.KEY_CAL_MONTH_OFFSET] = (cur + delta).coerceIn(-60, 60)
+                }
             }
         }
         FsHubWidget().update(context, glanceId)

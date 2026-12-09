@@ -16,6 +16,10 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(73, "0.73", List.of(
+                    new Change("Fixed", "FS Calendar Widget 'Can't show content' error at maximum / full-screen widget sizes — switched to SizeMode.Single, reduced Binder IPC bitmap footprint to <720 KB, and removed redundant per-cell PendingIntents."),
+                    new Change("Added", "Applied the full-height spanning FS Calendar Month Grid format (with continuous multi-day event bars, full-color emojis, ‹ / › month arrows, Today reset, and + Quick-Add pill) to the Calendar tab of the FS All-in-One Hub Widget.")
+            )),
             new Release(72, "0.72", List.of(
                     new Change("Improved", "Full-height FS Calendar Month View & Home Screen Widget redesign matching Material Dark Obsidian style: crisp hairline 5/6-week grid (S S M T W T F), Today circular highlight, continuous multi-day spanning event bars with full-color emojis, and stacked color-coded daily event pills."),
                     new Change("Added", "Interactive < / > month navigation arrows, 1-tap Today reset on month title, rounded + Quick-Add pill, and per-day tap deep-linking directly on the FS Calendar Home Screen Widget."),
