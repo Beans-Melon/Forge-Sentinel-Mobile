@@ -28,7 +28,7 @@ import android.widget.Toast;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
+import java.io.IOException;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -37,7 +37,6 @@ import java.util.concurrent.Executors;
 
 public final class FsTubeActivity extends Activity {
     private static final int MAX_SAVED = 100;
-    private static final String PLAYER_ORIGIN = "https://fstube.forgesentinel.local/";
     private final ExecutorService searchExecutor = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
     private JSONObject savedVideos;
@@ -81,7 +80,7 @@ public final class FsTubeActivity extends Activity {
 
         LinearLayout search = UiTheme.horizontal(this);
         queryInput = new EditText(this);
-        queryInput.setHint("Search videos");
+        queryInput.setHint("Search or paste a YouTube link");
         queryInput.setTextColor(UiTheme.TEXT_PRIMARY);
         queryInput.setHintTextColor(UiTheme.TEXT_MUTED);
         queryInput.setSingleLine(true);
@@ -145,14 +144,21 @@ public final class FsTubeActivity extends Activity {
         if (keyboard != null) keyboard.hideSoftInputFromWindow(queryInput.getWindowToken(), 0);
         libraryOpen = false;
         resetContent();
+        String videoId = FsTubeSearch.videoIdFromUrl(query);
+        if (videoId != null) {
+            lastResults = null;
+            showVideo(new FsTubeSearch.Video(videoId, "YouTube video", ""));
+            return;
+        }
+
         int generation = searchGeneration;
         addMessage("Searching…");
         pendingSearch = searchExecutor.submit(() -> {
-            List<FsTubeSearch.Video> results = new ArrayList<>();
+            List<FsTubeSearch.Video> results;
             try {
                 results = FsTubeSearch.search(query);
-            } catch (java.io.IOException | JSONException ignored) {
-                // The browser fallback handles consent pages and unavailable search responses.
+            } catch (IOException | JSONException unavailable) {
+                results = null;
             }
             List<FsTubeSearch.Video> completed = results;
             runOnUiThread(() -> {
@@ -169,10 +175,17 @@ public final class FsTubeActivity extends Activity {
         libraryOpen = false;
         resetContent();
         UiTheme.add(this, content, UiTheme.sectionTitle(this, "Search results"), 8);
-        if (lastResults.isEmpty()) addMessage("No videos could be loaded in FS TUBE.");
+        if (lastResults == null) {
+            addMessage("YouTube search could not load. Retry or open results in FS Browser.");
+            UiTheme.add(this, content, UiTheme.secondaryButton(this, "Retry search", this::searchVideos), 8);
+        } else if (lastResults.isEmpty()) {
+            addMessage("No videos found for this search.");
+        }
         UiTheme.add(this, content, UiTheme.secondaryButton(this,
                 "Open YouTube results", () -> openBrowser(FsTubeSearch.resultsUrl(lastQuery))), 8);
-        for (FsTubeSearch.Video video : lastResults) addVideo(video);
+        if (lastResults != null) {
+            for (FsTubeSearch.Video video : lastResults) addVideo(video);
+        }
     }
 
     private void showLibrary() {
@@ -228,13 +241,13 @@ public final class FsTubeActivity extends Activity {
                 return request.isForMainFrame();
             }
         });
-        int playerHeight = Math.min(
-                getResources().getDisplayMetrics().widthPixels * 9 / 16, UiTheme.dp(this, 360));
+        int playerHeight = Math.max(UiTheme.dp(this, 200), Math.min(
+                getResources().getDisplayMetrics().widthPixels * 9 / 16, UiTheme.dp(this, 360)));
         content.addView(player, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, playerHeight));
         String embed = "https://www.youtube-nocookie.com/embed/" + video.id()
                 + "?playsinline=1&amp;rel=0";
-        player.loadDataWithBaseURL(PLAYER_ORIGIN,
+        player.loadDataWithBaseURL("https://" + getPackageName() + "/",
                 "<!doctype html><meta name='viewport' content='width=device-width, initial-scale=1'>"
                         + "<body style='margin:0;background:#000'><iframe title='YouTube video'"
                         + " referrerpolicy='strict-origin-when-cross-origin' src='" + embed + "'"

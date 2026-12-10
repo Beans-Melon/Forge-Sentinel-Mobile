@@ -17,7 +17,9 @@ final class ReleaseNotes {
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
             new Release(77, "0.77", List.of(
-                    new Change("Fixed", "Restored the sharp, resize-aware FS Calendar widget and the calendar panel in the All-in-One Hub.")
+                    new Change("Fixed", "Restored the sharp, resize-aware FS Calendar widget and the calendar panel in the All-in-One Hub."),
+                    new Change("Improved", "Magnet downloads can fetch pieces out of order. FS Download shows up to 32 progress segments based on the pieces verified by the torrent engine."),
+                    new Change("Fixed", "FS Tube uses the installed app identity for embedded playback, accepts pasted YouTube video links, and offers a retry when search is unavailable.")
             )),
             new Release(76, "0.76", List.of(
                     new Change("Fixed", "FS Download torrent crash & window redirect when starting a .torrent download — eliminated UI-thread libtorrent4j JNI calls, replaced transient Alert TorrentHandle references with Sha1Hash background polling, validated .torrent bytes in pure Java before loading via cached TorrentInfo(File), and enabled legacy jniLibs packaging for libjlibtorrent.so."),

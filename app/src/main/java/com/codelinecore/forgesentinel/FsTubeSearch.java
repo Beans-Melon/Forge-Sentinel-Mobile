@@ -11,12 +11,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,6 +30,10 @@ final class FsTubeSearch {
     private static final int MAX_RESULTS = 24;
     private static final Pattern INITIAL_DATA = Pattern.compile(
             "(?:var\\s+ytInitialData|window\\[\"ytInitialData\"\\])\\s*=\\s*(?=\\{)");
+    private static final Set<String> VIDEO_HOSTS = Set.of(
+            "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be");
+    private static final Pattern VIDEO_PATH = Pattern.compile("/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})/?");
+    private static final Pattern SHORT_PATH = Pattern.compile("/([A-Za-z0-9_-]{11})/?");
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
 
     record Video(String id, String title, String channel) {
@@ -43,6 +51,35 @@ final class FsTubeSearch {
     static String resultsUrl(String query) {
         return Uri.parse("https://www.youtube.com/results").buildUpon()
                 .appendQueryParameter("search_query", query).build().toString();
+    }
+
+    static String videoIdFromUrl(String text) {
+        URI uri;
+        try {
+            uri = new URI(text);
+        } catch (URISyntaxException invalidUrl) {
+            return null;
+        }
+        String host = uri.getHost();
+        if (host == null || !VIDEO_HOSTS.contains(host.toLowerCase(Locale.ROOT))
+                || (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getRawUserInfo() != null || uri.getPort() != -1) {
+            return null;
+        }
+        if (host.equalsIgnoreCase("youtu.be")) {
+            Matcher path = SHORT_PATH.matcher(uri.getRawPath());
+            return path.matches() ? path.group(1) : null;
+        }
+        if ("/watch".equals(uri.getRawPath()) && uri.getRawQuery() != null) {
+            for (String parameter : uri.getRawQuery().split("&")) {
+                if (parameter.startsWith("v=")) {
+                    String id = parameter.substring(2);
+                    return isVideoId(id) ? id : null;
+                }
+            }
+        }
+        Matcher path = VIDEO_PATH.matcher(uri.getRawPath());
+        return path.matches() ? path.group(1) : null;
     }
 
     static List<Video> search(String query) throws IOException, JSONException {
@@ -73,10 +110,13 @@ final class FsTubeSearch {
 
     static List<Video> parseResults(String html) throws JSONException {
         Matcher marker = INITIAL_DATA.matcher(html);
-        if (!marker.find()) return new ArrayList<>();
+        if (!marker.find()) throw new JSONException("Missing YouTube search data");
         Object data = new JSONTokener(html.substring(marker.end())).nextValue();
+        if (!(data instanceof JSONObject root) || root.optJSONObject("contents") == null) {
+            throw new JSONException("Missing YouTube search results");
+        }
         Map<String, Video> videos = new LinkedHashMap<>();
-        collect(data, videos, 0);
+        collect(root.optJSONObject("contents"), videos, 0);
         return new ArrayList<>(videos.values());
     }
 
@@ -97,6 +137,18 @@ final class FsTubeSearch {
                 }
                 return;
             }
+            JSONObject lockup = object.optJSONObject("lockupViewModel");
+            if (lockup != null && "LOCKUP_CONTENT_TYPE_VIDEO".equals(lockup.optString("contentType"))) {
+                JSONObject metadata = lockup.optJSONObject("metadata");
+                JSONObject viewModel = metadata != null ? metadata.optJSONObject("lockupMetadataViewModel") : null;
+                JSONObject titleText = viewModel != null ? viewModel.optJSONObject("title") : null;
+                String id = lockup.optString("contentId");
+                String title = renderText(titleText);
+                if (isVideoId(id) && !title.trim().isEmpty()) {
+                    videos.putIfAbsent(id, new Video(id, title, ""));
+                }
+                return;
+            }
             Iterator<String> keys = object.keys();
             while (keys.hasNext() && videos.size() < MAX_RESULTS) {
                 collect(object.opt(keys.next()), videos, depth + 1);
@@ -107,7 +159,7 @@ final class FsTubeSearch {
     private static String renderText(JSONObject value) {
         if (value == null) return "";
         JSONArray runs = value.optJSONArray("runs");
-        if (runs == null) return value.optString("simpleText");
+        if (runs == null) return value.optString("simpleText", value.optString("content"));
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < runs.length(); i++) {
             JSONObject run = runs.optJSONObject(i);

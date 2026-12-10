@@ -1,0 +1,58 @@
+package com.codelinecore.forgesentinel;
+
+import org.json.JSONException;
+import org.junit.Test;
+
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class FsTubeSearchTest {
+    private static final String VIDEO_ID = "M7lc1UVf-VE";
+
+    @Test
+    public void acceptsOfficialWatchShortLiveAndShareLinks() {
+        assertEquals(VIDEO_ID, FsTubeSearch.videoIdFromUrl("https://www.youtube.com/watch?t=8&v=" + VIDEO_ID));
+        assertEquals(VIDEO_ID, FsTubeSearch.videoIdFromUrl("https://m.youtube.com/shorts/" + VIDEO_ID));
+        assertEquals(VIDEO_ID, FsTubeSearch.videoIdFromUrl("https://youtube.com/live/" + VIDEO_ID));
+        assertEquals(VIDEO_ID, FsTubeSearch.videoIdFromUrl("https://youtu.be/" + VIDEO_ID + "?si=shared"));
+    }
+
+    @Test
+    public void rejectsOtherHostsAndMalformedVideoIds() {
+        assertNull(FsTubeSearch.videoIdFromUrl("https://youtube.com.invalid/watch?v=" + VIDEO_ID));
+        assertNull(FsTubeSearch.videoIdFromUrl("https://untrusted@youtube.com/watch?v=" + VIDEO_ID));
+        assertNull(FsTubeSearch.videoIdFromUrl("https://youtu.be/invalid"));
+        assertNull(FsTubeSearch.videoIdFromUrl("random query"));
+    }
+
+    @Test
+    public void parsesBothResultLayoutsAndDeduplicatesById() throws JSONException {
+        String html = """
+                <script>var ytInitialData = {"contents":{"items":[
+                    {"videoRenderer":{"videoId":"M7lc1UVf-VE","title":{"runs":[{"text":"First"}]},
+                        "ownerText":{"simpleText":"Channel"}}},
+                    {"lockupViewModel":{"contentId":"M7lc1UVf-VE","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+                        "metadata":{"lockupMetadataViewModel":{"title":{"content":"Duplicate"}}}}},
+                    {"lockupViewModel":{"contentId":"abcdefghijk","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+                        "metadata":{"lockupMetadataViewModel":{"title":{"content":"Second"}}}}},
+                    {"lockupViewModel":{"contentId":"abcdefghijl","contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST",
+                        "metadata":{"lockupMetadataViewModel":{"title":{"content":"Playlist"}}}}}
+                ]}};</script>
+                """;
+        assertEquals(List.of(new FsTubeSearch.Video(VIDEO_ID, "First", "Channel"),
+                new FsTubeSearch.Video("abcdefghijk", "Second", "")), FsTubeSearch.parseResults(html));
+    }
+
+    @Test
+    public void acceptsEmptyResultsFromARecognizableSearchResponse() throws JSONException {
+        assertTrue(FsTubeSearch.parseResults("var ytInitialData = {\"contents\":{\"items\":[]}};").isEmpty());
+    }
+
+    @Test(expected = JSONException.class)
+    public void treatsConsentHtmlAsAnUnavailableSearch() throws JSONException {
+        FsTubeSearch.parseResults("<html><title>Before you continue</title></html>");
+    }
+}
