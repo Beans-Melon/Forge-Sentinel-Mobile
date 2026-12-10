@@ -18,6 +18,10 @@ REPOSITORY = "Beans-Melon/Forge-Sentinel-Mobile"
 BOOKMARK = "https://example.test/fs-smoke-bookmark"
 SETTING = "Auto-start on device boot"
 PORT = 8765
+BROWSER_PAGE = b"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;min-height:600vh} #header{position:fixed;top:0;left:0;right:0;
+background:white;color:black;padding:8px} main{padding-top:60px}</style>
+<div id="header">FS viewport test header</div><main>Scroll to check panel auto-hide.</main>"""
 
 
 def command(*args, timeout=30):
@@ -193,6 +197,8 @@ class Fixture:
                     payload, mime = fixture.metadata, "application/json"
                 elif self.path == fixture.path:
                     payload, mime = fixture.apk, "application/vnd.android.package-archive"
+                elif self.path == "/browser-viewport":
+                    payload, mime = BROWSER_PAGE, "text/html; charset=utf-8"
                 else:
                     self.send_error(404)
                     return
@@ -227,6 +233,64 @@ def assert_bookmark():
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
 
 
+def browser_viewport_smoke(candidate, candidate_version):
+    def bounds(node):
+        return tuple(map(int, re.findall(r"\d+", node.attrib["bounds"])))
+
+    def viewport():
+        nodes = list(hierarchy().iter("node"))
+        web = next((n for n in nodes if n.get("class") == "android.webkit.WebView"), None)
+        header = next((n for n in nodes if n.get("text") == "FS viewport test header"), None)
+        address = next((n for n in nodes if n.get("class") == "android.widget.EditText"), None)
+        if web is None or header is None:
+            return None
+        web_bounds = bounds(web)
+        if bounds(header)[1] < web_bounds[1]:
+            return None
+        return web_bounds, bounds(address) if address is not None else None
+
+    def fully_visible():
+        result = viewport()
+        if result and result[1] is not None and result[0][1] >= result[1][3]:
+            return result[0]
+        return None
+
+    def swipe(page, start, end):
+        x = (page[0] + page[2]) // 2
+        top, height = page[1], page[3] - page[1]
+        adb("shell", "input", "swipe", str(x), str(top + int(height * start)),
+            str(x), str(top + int(height * end)), "420")
+
+    click("FS Browser", exact=False, swipe=True, package=SMOKE_PACKAGE)
+    with Fixture(candidate, candidate_version):
+        adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+        try:
+            def address_input():
+                return next((n for n in hierarchy().iter("node")
+                             if n.get("class") == "android.widget.EditText"), None)
+
+            tap(wait_for("FS Browser address", address_input, seconds=20))
+            adb("shell", "input", "text", f"http://localhost:{PORT}/browser-viewport")
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            click("Go", package=SMOKE_PACKAGE)
+            shown = wait_for("fixed webpage header below visible browser panel", fully_visible, seconds=25)
+
+            swipe(shown, 0.78, 0.38)
+
+            def hidden():
+                result = viewport()
+                if result and result[1] is None and result[0][1] < shown[1] and result[0][3] == shown[3]:
+                    return result[0]
+                return None
+
+            expanded = wait_for("browser viewport expands when scrolling down", hidden, seconds=15)
+            swipe(expanded, 0.35, 0.82)
+            wait_for("browser panel returns above webpage when scrolling up",
+                     lambda: fully_visible() == shown, seconds=15)
+        finally:
+            adb("reverse", "--remove", f"tcp:{PORT}")
+
+
 def update_smoke(previous, candidate, build_tools, report):
     old, new = check_pair(previous, candidate, SMOKE_PACKAGE, build_tools)
     assert version(SMOKE_PACKAGE) is None, "Smoke test requires a clean emulator"
@@ -235,6 +299,9 @@ def update_smoke(previous, candidate, build_tools, report):
     overview(SMOKE_PACKAGE, new[2])
     report["clean_install"] = {"status": "passed", "version": new[2], "apk_abis": new[4]}
     print("PASS clean install and main screen.", flush=True)
+    browser_viewport_smoke(candidate, new[2])
+    report["browser_viewport"] = {"status": "passed"}
+    print("PASS browser viewport, fixed page header, and scroll auto-hide.", flush=True)
     adb("uninstall", SMOKE_PACKAGE)
     install(previous)
     assert version(SMOKE_PACKAGE) == (old[1], old[2])
