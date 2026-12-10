@@ -16,14 +16,13 @@ import org.libtorrent4j.PartialPieceInfo;
 import org.libtorrent4j.PieceIndexBitfield;
 import org.libtorrent4j.SessionHandle;
 import org.libtorrent4j.SessionManager;
-import org.libtorrent4j.SessionParams;
 import org.libtorrent4j.SettingsPack;
 import org.libtorrent4j.Sha1Hash;
-import org.libtorrent4j.StorageMode;
 import org.libtorrent4j.TorrentFlags;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
+import org.libtorrent4j.alerts.AddTorrentAlert;
 import org.libtorrent4j.alerts.Alert;
 import org.libtorrent4j.alerts.AlertType;
 import org.libtorrent4j.alerts.TorrentErrorAlert;
@@ -31,7 +30,7 @@ import org.libtorrent4j.alerts.StorageMovedAlert;
 import org.libtorrent4j.alerts.StorageMovedFailedAlert;
 import org.libtorrent4j.alerts.TorrentAlert;
 import org.libtorrent4j.swig.status_flags_t;
-import org.libtorrent4j.swig.error_code;
+import org.libtorrent4j.swig.torrent_flags_t;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -48,6 +47,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -112,6 +112,7 @@ final class NativeTorrentEngine {
     private final Map<String, Long> lastMediaScanMs = new LinkedHashMap<>();
     private final Map<String, StorageMove> moves = new LinkedHashMap<>();
     private final Set<String> exported = new HashSet<>();
+    private final Set<String> configuredHandles = new HashSet<>();
     private final Set<String> trackerReady = new HashSet<>();
     private record StorageMove(File source, File destination) {}
 
@@ -156,6 +157,7 @@ final class NativeTorrentEngine {
                     @Override
                     public int[] types() {
                         return new int[]{
+                                AlertType.ADD_TORRENT.swig(),
                                 AlertType.STORAGE_MOVED.swig(),
                                 AlertType.STORAGE_MOVED_FAILED.swig(),
                                 AlertType.TORRENT_ERROR.swig()
@@ -164,31 +166,24 @@ final class NativeTorrentEngine {
 
                     @Override
                     public void alert(Alert<?> alert) {
-                        if (!(alert instanceof TorrentAlert<?> event)) return;
-                        TorrentHandle handle = event.handle();
-                        if (handle == null || !handle.isValid()) return;
-                        String hash = handle.infoHash().toHex();
-                        if (event instanceof StorageMovedAlert) {
-                            poller.execute(() -> completeMove(hash, null));
-                        } else if (event instanceof StorageMovedFailedAlert failure) {
-                            String message = failure.error().getMessage();
-                            poller.execute(() -> completeMove(hash, message));
-                        } else if (event instanceof TorrentErrorAlert) {
-                            String message = event.message();
-                            poller.execute(() -> handleTorrentError(hash, message));
+                        try {
+                            dispatchAlert(alert);
+                        } catch (RuntimeException failure) {
+                            Log.w("FSTorrent", "Could not read native torrent alert", failure);
                         }
                     }
                 });
             }
 
             if (!sessionManager.isRunning()) {
+                // Bootstrap with the same default native disk backend as the tested pre-refactor path.
+                sessionManager.start();
                 PowerManager power = appContext.getSystemService(PowerManager.class);
                 ActivityManager memory = appContext.getSystemService(ActivityManager.class);
                 int memoryClass = memory != null ? memory.getMemoryClass() : 128;
                 int limit = new DownloadProEngine(appContext).getSpeedLimitKbps();
-                SettingsPack settings = TorrentSessionSettings.create(limit, memoryClass,
-                        power != null && power.isPowerSaveMode());
-                sessionManager.start(new SessionParams(settings));
+                sessionManager.applySettings(TorrentSessionSettings.create(limit, memoryClass,
+                        power != null && power.isPowerSaveMode()));
             }
 
             initError = null;
@@ -198,6 +193,32 @@ final class NativeTorrentEngine {
             started = false;
             initError = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "Native init failed");
             throw new IllegalStateException(initError, t);
+        }
+    }
+
+    private void dispatchAlert(Alert<?> alert) {
+        if (alert instanceof AddTorrentAlert added) {
+            if (added.error().getValue() != 0) {
+                AddTorrentParams params = added.params();
+                TorrentInfo metadata = params.getTorrentInfo();
+                String hash = (metadata != null ? metadata.infoHashes() : params.getInfoHashes()).getBest().toHex();
+                String error = added.error().getMessage();
+                poller.execute(() -> handleTorrentError(hash, error));
+            }
+            return;
+        }
+        if (!(alert instanceof TorrentAlert<?> event)) return;
+        TorrentHandle handle = event.handle();
+        if (handle == null || !handle.isValid()) return;
+        String hash = handle.infoHash().toHex();
+        if (event instanceof StorageMovedAlert) {
+            poller.execute(() -> completeMove(hash, null));
+        } else if (event instanceof StorageMovedFailedAlert failure) {
+            String message = failure.error().getMessage();
+            poller.execute(() -> completeMove(hash, message));
+        } else if (event instanceof TorrentErrorAlert) {
+            String message = event.message();
+            poller.execute(() -> handleTorrentError(hash, message));
         }
     }
 
@@ -235,7 +256,8 @@ final class NativeTorrentEngine {
     synchronized StartedTorrent startMagnet(Context ctx, String magnetUri) throws IOException {
         ensureStarted(ctx);
         AddTorrentParams magnet = AddTorrentParams.parseMagnetUri(magnetUri);
-        return addTorrent(magnet, magnet.getInfoHashes().getBest(), magnet.getName());
+        return enqueueTorrent(magnet.getInfoHashes().getBest(), magnet.getName(),
+                path -> sessionManager.download(magnetUri, path, new torrent_flags_t()));
     }
 
     synchronized StartedTorrent startTorrentFile(Context ctx, Uri torrentUri) throws Exception {
@@ -270,35 +292,37 @@ final class NativeTorrentEngine {
             throw new IllegalArgumentException("Invalid torrent metadata.");
         }
 
-        AddTorrentParams params = new AddTorrentParams();
-        params.setTorrentInfo(ti);
         String name = ti.name();
-        return addTorrent(params, ti.infoHashes().getBest(),
-                name == null || name.isEmpty() ? parsed.name : name);
+        return enqueueTorrent(ti.infoHashes().getBest(), name == null || name.isEmpty() ? parsed.name : name,
+                path -> sessionManager.download(ti, path));
     }
 
-    private StartedTorrent addTorrent(AddTorrentParams params, Sha1Hash hash, String name) throws IOException {
+    private StartedTorrent enqueueTorrent(Sha1Hash hash, String name, Consumer<File> submit) throws IOException {
         String hex = hash.toHex();
         String displayName = name == null || name.isEmpty() ? "Torrent" : name;
-        if (findHandle(hex) != null) return new StartedTorrent(hex, displayName);
+        if (trackedHashes.containsKey(hex) && !lastErrors.containsKey(hex)) {
+            return new StartedTorrent(hex, displayName);
+        }
 
         File external = appContext.getExternalFilesDir(null);
         File root = new File(external == null ? appContext.getFilesDir() : external, "torrent-staging");
         File staging = new File(root, hex);
         Files.createDirectories(staging.toPath());
-        params.setSavePath(staging.getAbsolutePath());
-        params.setStorageMode(StorageMode.STORAGE_MODE_SPARSE);
-        params.setFlags(params.getFlags().and_(TorrentFlags.SEQUENTIAL_DOWNLOAD.inv()));
         TorrentTransferService.startForTransfer(appContext);
 
-        error_code failure = new error_code();
-        TorrentHandle handle = new TorrentHandle(sessionManager.swig().add_torrent(params.swig(), failure));
-        if (failure.value() != 0 || !handle.isValid()) {
-            throw new IOException("Could not add torrent: " + failure.message());
-        }
-        handle.swig().set_max_connections(200);
-        fallbackNames.put(hex, displayName);
+        // libtorrent4j queues its own add parameters with sparse storage and normal piece ordering.
+        // Register the hash before submission so an immediate native error can be displayed.
         trackedHashes.put(hex, hash);
+        fallbackNames.put(hex, displayName);
+        lastErrors.remove(hex);
+        pausedMap.remove(hex);
+        try {
+            submit.accept(staging);
+        } catch (RuntimeException failure) {
+            trackedHashes.remove(hex);
+            fallbackNames.remove(hex);
+            throw new IOException("Could not enqueue torrent", failure);
+        }
         poller.execute(this::refreshSnapshotsSafe);
         return new StartedTorrent(hex, displayName);
     }
@@ -370,6 +394,7 @@ final class NativeTorrentEngine {
                 cachedMediaFiles.remove(hash);
                 lastMediaScanMs.remove(hash);
                 trackerReady.remove(hash);
+                configuredHandles.remove(hash);
                 exported.remove(hash);
                 if (handle != null && handle.isValid()) {
                     if (deleteFiles) sessionManager.remove(handle, SessionHandle.DELETE_FILES);
@@ -469,11 +494,16 @@ final class NativeTorrentEngine {
                     if (pendingName != null) {
                         out.add(new TaskSnapshot(
                                 hex, pendingName, 0f, 0, 0, 0, 0, 0L, 0L,
-                                "INITIALIZING", Boolean.TRUE.equals(pausedMap.get(hex)),
+                                lastErrors.containsKey(hex) ? "START FAILED" : "INITIALIZING",
+                                Boolean.TRUE.equals(pausedMap.get(hex)),
                                 false, lastErrors.get(hex), cachedMediaFiles.get(hex), TorrentPieceProgress.EMPTY
                         ));
                     }
                     continue;
+                }
+                if (configuredHandles.add(hex)) {
+                    th.swig().set_max_connections(200);
+                    if (Boolean.TRUE.equals(pausedMap.get(hex))) pauseHandle(th);
                 }
                 TorrentStatus st = th.status(snapshotFlags);
                 String name = st.name();

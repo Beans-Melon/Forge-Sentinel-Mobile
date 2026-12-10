@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the real updater UI and Android installer from outside the app process."""
 import argparse
-from hashlib import sha256
+from hashlib import sha1, sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -177,6 +177,24 @@ def install(apk, *, replace=False):
     assert "Success" in out, out
 
 
+TORRENT_FILE = "fs-torrent-smoke.bin"
+TORRENT_PAYLOAD = bytes(range(256)) * 1024
+
+
+def torrent_metadata():
+    def string(value):
+        return str(len(value)).encode() + b":" + value
+
+    size = 16 * 1024
+    hashes = b"".join(sha1(TORRENT_PAYLOAD[start:start + size]).digest()
+                      for start in range(0, len(TORRENT_PAYLOAD), size))
+    info = (b"d6:lengthi" + str(len(TORRENT_PAYLOAD)).encode()
+            + b"e4:name" + string(TORRENT_FILE.encode())
+            + b"12:piece lengthi16384e6:pieces" + string(hashes) + b"7:privatei1ee")
+    return b"d4:info" + info + b"8:url-list" + string(
+        f"http://127.0.0.1:{PORT}/{TORRENT_FILE}".encode()) + b"e"
+
+
 class Fixture:
     def __init__(self, apk, candidate_version):
         self.apk = apk.read_bytes()
@@ -193,7 +211,12 @@ class Fixture:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path == fixture.api:
+                if self.path == "/" + TORRENT_FILE:
+                    self.serve_torrent_payload()
+                    return
+                if self.path == "/crash-regression.torrent":
+                    payload, mime = torrent_metadata(), "application/x-bittorrent"
+                elif self.path == fixture.api:
                     payload, mime = fixture.metadata, "application/json"
                 elif self.path == fixture.path:
                     payload, mime = fixture.apk, "application/vnd.android.package-archive"
@@ -207,6 +230,29 @@ class Fixture:
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
+                fixture.requests.append(self.path)
+
+            def serve_torrent_payload(self):
+                length = len(TORRENT_PAYLOAD)
+                start, end = 0, length - 1
+                range_header = self.headers.get("Range")
+                if range_header is not None:
+                    match = re.fullmatch(r"bytes=(\d+)-(\d*)", range_header)
+                    if match is None:
+                        self.send_error(416)
+                        return
+                    start, end = int(match[1]), min(int(match[2] or end), end)
+                    if start > end:
+                        self.send_error(416)
+                        return
+                self.send_response(206 if range_header is not None else 200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.send_header("Accept-Ranges", "bytes")
+                if range_header is not None:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{length}")
+                self.end_headers()
+                self.wfile.write(TORRENT_PAYLOAD[start:end + 1])
                 fixture.requests.append(self.path)
 
             def log_message(self, *_):
@@ -292,6 +338,25 @@ def browser_viewport_smoke(candidate, candidate_version):
             adb("reverse", "--remove", f"tcp:{PORT}")
 
 
+def torrent_file_smoke(candidate, candidate_version):
+    overview(SMOKE_PACKAGE, candidate_version)
+    click("Downloads", package=SMOKE_PACKAGE)
+    with Fixture(candidate, candidate_version) as fixture:
+        adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+        try:
+            click("Paste http(s):// or magnet: link", package=SMOKE_PACKAGE)
+            adb("shell", "input", "text", f"http://localhost:{PORT}/crash-regression.torrent")
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            click("Start Download", package=SMOKE_PACKAGE)
+            wait_for("torrent metadata request", lambda: "/crash-regression.torrent" in fixture.requests,
+                     seconds=20)
+            wait_for("torrent web-seed payload request", lambda: "/" + TORRENT_FILE in fixture.requests,
+                     seconds=35)
+            locate("Completed " + TORRENT_FILE, exact=False, package=SMOKE_PACKAGE)
+        finally:
+            adb("reverse", "--remove", f"tcp:{PORT}")
+
+
 def update_smoke(previous, candidate, build_tools, report):
     old, new = check_pair(previous, candidate, SMOKE_PACKAGE, build_tools)
     assert version(SMOKE_PACKAGE) is None, "Smoke test requires a clean emulator"
@@ -303,6 +368,9 @@ def update_smoke(previous, candidate, build_tools, report):
     browser_viewport_smoke(candidate, new[2])
     report["browser_viewport"] = {"status": "passed"}
     print("PASS browser viewport, fixed page header, and scroll auto-hide.", flush=True)
+    torrent_file_smoke(candidate, new[2])
+    report["torrent_file"] = {"status": "passed"}
+    print("PASS FS Download fetched a .torrent file, transferred its pieces, and saved the result.", flush=True)
     adb("uninstall", SMOKE_PACKAGE)
     install(previous)
     assert version(SMOKE_PACKAGE) == (old[1], old[2])

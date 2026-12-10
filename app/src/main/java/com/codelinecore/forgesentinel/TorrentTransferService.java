@@ -57,16 +57,24 @@ public final class TorrentTransferService extends Service {
                 CHANNEL, "Torrent transfers", NotificationManager.IMPORTANCE_LOW));
         PowerManager power = getSystemService(PowerManager.class);
         if (power != null) {
-            cpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ForgeSentinel:TorrentTransfer");
-            cpuLock.setReferenceCounted(false);
+            try {
+                cpuLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ForgeSentinel:TorrentTransfer");
+                cpuLock.setReferenceCounted(false);
+            } catch (RuntimeException unavailable) {
+                Log.w("FSTorrent", "Could not create optional CPU wake lock", unavailable);
+            }
         }
         WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
         if (wifi != null) {
             // On older Android the high-performance lock also works when the screen is off.
             int mode = Build.VERSION.SDK_INT >= 34
                     ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-            wifiLock = wifi.createWifiLock(mode, "ForgeSentinel:TorrentTransfer");
-            wifiLock.setReferenceCounted(false);
+            try {
+                wifiLock = wifi.createWifiLock(mode, "ForgeSentinel:TorrentTransfer");
+                wifiLock.setReferenceCounted(false);
+            } catch (RuntimeException unavailable) {
+                Log.w("FSTorrent", "Could not create optional Wi-Fi lock", unavailable);
+            }
         }
     }
 
@@ -76,7 +84,7 @@ public final class TorrentTransferService extends Service {
         try {
             startForeground(NOTIFICATION_ID, createNotification("Preparing torrent transfer"),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } catch (IllegalStateException | SecurityException unavailable) {
+        } catch (RuntimeException unavailable) {
             Log.w("FSTorrent", "Foreground service is unavailable", unavailable);
             NativeTorrentEngine.getInstance().pauseForSystemLimit("Android could not start background transfers");
             stopSelf();
