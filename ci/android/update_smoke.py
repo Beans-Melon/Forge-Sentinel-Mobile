@@ -267,10 +267,10 @@ def browser_viewport_smoke(candidate, candidate_version):
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
         try:
             def address_input():
-                return next((n for n in hierarchy().iter("node")
+                return next((n.attrib for n in hierarchy().iter("node")
                              if n.get("class") == "android.widget.EditText"), None)
 
-            tap(wait_for("FS Browser address", address_input, seconds=20))
+            tap(ET.Element("node", wait_for("FS Browser address", address_input, seconds=20)))
             adb("shell", "input", "text", f"http://localhost:{PORT}/browser-viewport")
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             click("Go", package=SMOKE_PACKAGE)
