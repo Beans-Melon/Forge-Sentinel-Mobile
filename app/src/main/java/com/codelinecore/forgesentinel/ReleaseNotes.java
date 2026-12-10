@@ -16,6 +16,9 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(80, "0.80", List.of(
+                    new Change("Fixed", "Torrent files and magnets use libtorrent’s asynchronous queue again, with native start errors shown in FS Download.")
+            )),
             new Release(79, "0.79", List.of(
                     new Change("Improved", "FS Torrent uses higher peer limits and adds public trackers after confirming a torrent is public."),
                     new Change("Improved", "Transfers continue through an Android foreground notification and save verified files after downloading.")
