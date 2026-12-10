@@ -16,9 +16,22 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(77, "0.77", List.of(
+                    new Change("Fixed", "Restored the sharp, resize-aware FS Calendar widget and the calendar panel in the All-in-One Hub.")
+            )),
             new Release(76, "0.76", List.of(
                     new Change("Fixed", "FS Download torrent crash & window redirect when starting a .torrent download — eliminated UI-thread libtorrent4j JNI calls, replaced transient Alert TorrentHandle references with Sha1Hash background polling, validated .torrent bytes in pure Java before loading via cached TorrentInfo(File), and enabled legacy jniLibs packaging for libjlibtorrent.so."),
                     new Change("Improved", "Starting a .torrent URL in FS Download now fetches metadata and launches the torrent swarm directly in-app without kicking you out to Android's external Save File picker.")
+            )),
+            new Release(75, "0.75", List.of(
+                    new Change("Added", "Double-tap the lower left or lower right half of the Hub widget to switch panels."),
+                    new Change("Added", "The Hub has a swipeable view and a Bible tab. FS Bible is also available as a standalone daily verse widget."),
+                    new Change("Fixed", "Quick Note keeps Save and Cancel above the keyboard."),
+                    new Change("Fixed", "FS Browser resizes websites as its toolbar moves and supports browser-powered sign-in pop-outs.")
+            )),
+            new Release(74, "0.74", List.of(
+                    new Change("Fixed", "FS Calendar and the Hub calendar now render crisp text and circular date badges at each widget size."),
+                    new Change("Improved", "Expanded widgets show more event rows, and the shortest Hub layouts show an event summary.")
             )),
             new Release(73, "0.73", List.of(
                     new Change("Fixed", "FS Calendar Widget 'Can't show content' error at maximum / full-screen widget sizes — switched to SizeMode.Single, reduced Binder IPC bitmap footprint to <720 KB, and removed redundant per-cell PendingIntents."),

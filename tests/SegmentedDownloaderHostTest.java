@@ -61,7 +61,9 @@ public final class SegmentedDownloaderHostTest {
             String base = "http://127.0.0.1:" + server.getLocalPort();
             Class<?> sourceType = Class.forName(SegmentedDownloader.class.getName() + "$Source");
             Class<?> probeType = Class.forName(SegmentedDownloader.class.getName() + "$Probe");
-            var sourceCtor = sourceType.getDeclaredConstructor(URI.class, String.class, String.class);
+            Class<?> limiterType = Class.forName(SegmentedDownloader.class.getName() + "$BandwidthLimiter");
+            var sourceCtor = sourceType.getDeclaredConstructor(
+                    URI.class, String.class, String.class, String.class, int.class, int.class, limiterType);
             sourceCtor.setAccessible(true);
             Method probe = method("probe", sourceType);
             Method parallel = method("parallel", sourceType, probeType, File.class, SegmentedDownloader.TransferControl.class, SegmentedDownloader.Listener.class);
@@ -69,7 +71,7 @@ public final class SegmentedDownloaderHostTest {
             SegmentedDownloader.TransferControl cancelled = new SegmentedDownloader.TransferControl();
             Progress progress = new Progress();
             for (String route : new String[]{"/ok", "/bad-range", "/ignore-range", "/short"}) {
-                Object source = sourceCtor.newInstance(URI.create(base + route), null, null);
+                Object source = sourceCtor.newInstance(URI.create(base + route), null, null, null, 8, 3, null);
                 Object metadata = probe.invoke(null, source);
                 check(metadata != null, "range metadata for " + route);
                 if (route.equals("/ok")) {
@@ -85,7 +87,7 @@ public final class SegmentedDownloaderHostTest {
                     }
                 }
             }
-            Object resumeSource = sourceCtor.newInstance(URI.create(base + "/resume"), null, null);
+            Object resumeSource = sourceCtor.newInstance(URI.create(base + "/resume"), null, null, null, 8, 3, null);
             Object resumeProbe = probe.invoke(null, resumeSource);
             var control = new SegmentedDownloader.TransferControl();
             AtomicLong lastBytes = new AtomicLong();
@@ -119,11 +121,11 @@ public final class SegmentedDownloaderHostTest {
                 control.cancel();
                 downloader.shutdownNow();
             }
-            Object unknown = sourceCtor.newInstance(URI.create(base + "/unknown"), null, null);
+            Object unknown = sourceCtor.newInstance(URI.create(base + "/unknown"), null, null, null, 8, 3, null);
             single.invoke(null, unknown, stage, cancelled, progress);
             check(progress.total == -1 && progress.received == DATA.length, "unknown size reports bytes without percentage");
             for (float fill : progress.segments) check(fill == 0, "unknown-size fill remains empty");
-            Object html = sourceCtor.newInstance(URI.create(base + "/html"), null, null);
+            Object html = sourceCtor.newInstance(URI.create(base + "/html"), null, null, null, 8, 3, null);
             expectFailure(single, "IOException", html, stage, cancelled, progress);
             cancelled.cancel();
             expectFailure(single, "IOException", unknown, stage, cancelled, progress);
