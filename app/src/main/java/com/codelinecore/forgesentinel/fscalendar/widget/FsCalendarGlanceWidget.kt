@@ -11,8 +11,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
@@ -30,7 +28,6 @@ import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
-import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -79,10 +76,9 @@ internal suspend fun loadCalendarWidgetData(context: Context): CalendarWidgetDat
  */
 @Composable
 internal fun FsSpanningCalendarWidgetBody(
-    context: Context,
     data: CalendarWidgetData,
     monthOffset: Int,
-    gridSizeDp: DpSize,
+    contentSize: DpSize,
     onPrevMonth: Action,
     onNextMonth: Action,
     onResetToday: Action,
@@ -100,14 +96,9 @@ internal fun FsSpanningCalendarWidgetBody(
     }
 
     val gridData = CalendarMonthLayout.buildMonthGrid(displayedMonth, data.events, data.zone)
-    val gridBitmap = CalendarWidgetBitmapRenderer.renderMonthGridBitmap(
-        context = context,
-        gridData = gridData,
-        today = data.today,
-        gridSizeDp = gridSizeDp
-    )
-
-    val headerHeight = if (compactHeader) 36.dp else 44.dp
+    val headerHeight = if (compactHeader) 34.dp else 44.dp
+    val monthGridHeight = contentSize.height - headerHeight - 4.dp
+    val gridWidth = contentSize.width - if (compactHeader) 0.dp else 16.dp
     val titleFontSize = if (compactHeader) 15.sp else 17.sp
     val chevronBoxSize = if (compactHeader) 28.dp else 34.dp
     val addPillWidth = if (compactHeader) 40.dp else 46.dp
@@ -132,7 +123,7 @@ internal fun FsSpanningCalendarWidgetBody(
                 style = TextStyle(
                     color = ColorProvider(Color(0xFFF5F7FA)),
                     fontSize = titleFontSize,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1,
                 modifier = GlanceModifier
@@ -204,20 +195,15 @@ internal fun FsSpanningCalendarWidgetBody(
             }
         }
 
-        // Full-Bleed Spanning Month Grid (Single lightweight clickable Image — zero Binder IPC bloat)
         Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .defaultWeight()
-                .padding(bottom = if (compactHeader) 2.dp else 6.dp)
-                .clickable(actionStartActivity(openCalendarIntent))
+                .padding(bottom = 4.dp)
+                .clickable(actionStartActivity(openCalendarIntent)),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Image(
-                provider = ImageProvider(gridBitmap),
-                contentDescription = headerTitle,
-                contentScale = ContentScale.FillBounds,
-                modifier = GlanceModifier.fillMaxSize()
-            )
+            CalendarWidgetMonthGrid(gridData, data.today, DpSize(gridWidth, monthGridHeight))
         }
     }
 }
@@ -226,12 +212,10 @@ class FsCalendarGlanceWidget : GlanceAppWidget() {
 
     companion object {
         val KEY_MONTH_OFFSET = intPreferencesKey("fs_cal_month_offset")
-        private val HEADER_HEIGHT_DP = 44.dp
     }
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
-    // SizeMode.Single emits a single RemoteViews per update so full-screen / tablet sizes never exceed Android's 1 MB Binder IPC cap
-    override val sizeMode: SizeMode = SizeMode.Single
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val data = loadCalendarWidgetData(context)
@@ -252,8 +236,6 @@ class FsCalendarGlanceWidget : GlanceAppWidget() {
             val prefs = currentState<Preferences>()
             val monthOffset = prefs[KEY_MONTH_OFFSET] ?: 0
             val widgetSize = LocalSize.current
-            val gridWidthDp = (widgetSize.width - 4.dp).coerceAtLeast(180.dp)
-            val gridHeightDp = (widgetSize.height - HEADER_HEIGHT_DP - 10.dp).coerceAtLeast(140.dp)
 
             Box(
                 modifier = GlanceModifier
@@ -269,10 +251,9 @@ class FsCalendarGlanceWidget : GlanceAppWidget() {
                         .cornerRadius(23.dp)
                 ) {
                     FsSpanningCalendarWidgetBody(
-                        context = context,
                         data = data,
                         monthOffset = monthOffset,
-                        gridSizeDp = DpSize(gridWidthDp, gridHeightDp),
+                        contentSize = DpSize(widgetSize.width - 2.dp, widgetSize.height - 2.dp),
                         onPrevMonth = actionRunCallback<FsCalPrevMonthAction>(),
                         onNextMonth = actionRunCallback<FsCalNextMonthAction>(),
                         onResetToday = actionRunCallback<FsCalResetTodayAction>(),

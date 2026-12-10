@@ -25,7 +25,8 @@ object WidgetAppearancePrefs {
     const val WIDGET_CALENDAR = "calendar"
     const val WIDGET_BUDGET = "budget"
     const val WIDGET_NOTEBOOK = "notebook"
-    private val DEFAULT_ORDER = listOf(WIDGET_CALENDAR, WIDGET_BUDGET, WIDGET_NOTEBOOK)
+    const val WIDGET_BIBLE = "bible"
+    private val DEFAULT_ORDER = listOf(WIDGET_CALENDAR, WIDGET_BUDGET, WIDGET_NOTEBOOK, WIDGET_BIBLE)
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -110,6 +111,7 @@ object WidgetAppearancePrefs {
             runCatching { FsNotebookWidget().updateAll(appCtx) }
             runCatching { FsCalendarGlanceWidget().updateAll(appCtx) }
             runCatching { FsHubWidget().updateAll(appCtx) }
+            runCatching { FsBibleWidget().updateAll(appCtx) }
         }
     }
 }

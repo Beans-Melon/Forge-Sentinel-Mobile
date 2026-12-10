@@ -32,6 +32,12 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -53,7 +59,8 @@
 
         <activity
             android:name=".BrowserActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".FsTubeActivity"
@@ -87,6 +94,8 @@
             android:name=".PasswordManagerActivity"
             android:exported="false" />
 
+        <activity android:name=".FsHubPagerActivity" android:exported="false" />
+
         <activity
             android:name=".HolyBibleActivity"
             android:exported="false" />
@@ -114,6 +123,7 @@
             android:exported="false"
             android:noHistory="true"
             android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
@@ -303,6 +313,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/fs_hub_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".FsBibleWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_bible_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/fs_bible_widget_info" />
         </receiver>
 
         <provider
