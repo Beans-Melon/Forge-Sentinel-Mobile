@@ -7,7 +7,7 @@ plugins {
 android {
  namespace 'com.codelinecore.forgesentinel'
  compileSdk 35
- defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 73; versionName '0.73' }
+ defaultConfig { applicationId 'com.codelinecore.forgesentinel'; minSdk 30; targetSdk 35; versionCode 74; versionName '0.74' }
  signingConfigs {
   debug {
    storeFile file('debug-ota.keystore')
@@ -21,6 +21,9 @@ android {
  sourceSets.test.java.srcDir(rootProject.file("tests"))
  buildFeatures { buildConfig true; aidl true; compose true }
  packaging {
+  jniLibs {
+   useLegacyPackaging = true
+  }
   resources {
    excludes += ['META-INF/NOTICE.md', 'META-INF/LICENSE.md', 'META-INF/NOTICE', 'META-INF/LICENSE', 'META-INF/DEPENDENCIES']
   }

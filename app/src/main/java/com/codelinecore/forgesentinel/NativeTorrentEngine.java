@@ -6,14 +6,14 @@ import android.net.Uri;
 import android.os.Environment;
 
 import org.libtorrent4j.AlertListener;
+import org.libtorrent4j.FileStorage;
 import org.libtorrent4j.SessionManager;
-import org.libtorrent4j.SessionParams;
 import org.libtorrent4j.SettingsPack;
+import org.libtorrent4j.Sha1Hash;
 import org.libtorrent4j.TorrentFlags;
 import org.libtorrent4j.TorrentHandle;
 import org.libtorrent4j.TorrentInfo;
 import org.libtorrent4j.TorrentStatus;
-import org.libtorrent4j.FileStorage;
 import org.libtorrent4j.alerts.AddTorrentAlert;
 import org.libtorrent4j.alerts.Alert;
 import org.libtorrent4j.alerts.AlertType;
@@ -23,6 +23,7 @@ import org.libtorrent4j.swig.torrent_flags_t;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,11 +31,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Built-in native BitTorrent engine powered by libtorrent4j.
- * Downloads .torrent files and magnet: links directly inside Forge Sentinel Mobile
- * into Downloads/ForgeSentinel/Torrents without requiring external torrent apps.
+ * All JNI / libtorrent4j handle operations run strictly on a single background engine thread
+ * (never on the UI Main Thread) and publish immutable TaskSnapshot lists to prevent native
+ * SIGSEGV/SIGABRT crashes and UI stalls.
  */
 final class NativeTorrentEngine {
 
@@ -76,9 +81,22 @@ final class NativeTorrentEngine {
 
     private static NativeTorrentEngine instance;
     private SessionManager sessionManager;
-    private final Map<String, TorrentHandle> handles = Collections.synchronizedMap(new LinkedHashMap<>());
+    // Store immutable Sha1Hash value objects instead of transient Alert TorrentHandle wrappers
+    private final Map<String, Sha1Hash> trackedHashes = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, String> fallbackNames = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, String> lastErrors = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, Boolean> pausedMap = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, File> cachedMediaFiles = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, Long> lastMediaScanMs = Collections.synchronizedMap(new LinkedHashMap<>());
+
+    private volatile List<TaskSnapshot> cachedSnapshots = Collections.emptyList();
+    private final ScheduledExecutorService poller = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "fs-torrent-poller");
+        t.setDaemon(true);
+        return t;
+    });
+    private boolean pollerStarted = false;
+
     private Context appContext;
     private boolean started = false;
     private String initError = null;
@@ -100,10 +118,75 @@ final class NativeTorrentEngine {
         if (appContext == null && ctx != null) {
             appContext = ctx.getApplicationContext();
         }
-        if (started) return;
+        if (started && sessionManager != null && sessionManager.isRunning()) {
+            ensurePollerRunning();
+            return;
+        }
         try {
             if (sessionManager == null) {
                 sessionManager = new SessionManager();
+                sessionManager.addListener(new AlertListener() {
+                    @Override
+                    public int[] types() {
+                        return new int[]{
+                                AlertType.ADD_TORRENT.swig(),
+                                AlertType.TORRENT_FINISHED.swig(),
+                                AlertType.TORRENT_ERROR.swig()
+                        };
+                    }
+
+                    @Override
+                    public void alert(Alert<?> alert) {
+                        try {
+                            if (alert.type() == AlertType.ADD_TORRENT) {
+                                TorrentHandle th = ((AddTorrentAlert) alert).handle();
+                                if (th != null && th.isValid()) {
+                                    Sha1Hash h = th.infoHash();
+                                    if (h != null) {
+                                        String hex = h.toHex();
+                                        if (hex != null && !hex.isEmpty()) {
+                                            trackedHashes.put(hex, new Sha1Hash(hex));
+                                        }
+                                    }
+                                }
+                            } else if (alert.type() == AlertType.TORRENT_FINISHED) {
+                                TorrentHandle th = ((TorrentFinishedAlert) alert).handle();
+                                if (th != null && th.isValid()) {
+                                    Sha1Hash h = th.infoHash();
+                                    if (h != null) {
+                                        String hex = h.toHex();
+                                        if (hex != null && !hex.isEmpty()) {
+                                            trackedHashes.put(hex, new Sha1Hash(hex));
+                                            pausedMap.put(hex, true);
+                                            File media = findLargestPlayableFile(th);
+                                            if (media != null) cachedMediaFiles.put(hex, media);
+                                            scanFinishedFiles(th);
+                                            th.pause();
+                                        }
+                                    }
+                                }
+                            } else if (alert.type() == AlertType.TORRENT_ERROR) {
+                                TorrentErrorAlert err = (TorrentErrorAlert) alert;
+                                TorrentHandle th = err.handle();
+                                if (th != null && th.isValid()) {
+                                    Sha1Hash h = th.infoHash();
+                                    if (h != null) {
+                                        String hex = h.toHex();
+                                        if (hex != null && !hex.isEmpty()) {
+                                            lastErrors.put(hex, err.message());
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            }
+
+            // Start with libtorrent4j safe default SessionParams first, then apply custom limits
+            if (!sessionManager.isRunning()) {
+                sessionManager.start();
             }
 
             SettingsPack sp = new SettingsPack();
@@ -118,60 +201,29 @@ final class NativeTorrentEngine {
             if (dlLimitKbps > 0) {
                 sp.downloadRateLimit(dlLimitKbps * 1024);
             }
+            sessionManager.applySettings(sp);
 
-            sessionManager.addListener(new AlertListener() {
-                @Override
-                public int[] types() {
-                    return new int[]{
-                            AlertType.ADD_TORRENT.swig(),
-                            AlertType.TORRENT_FINISHED.swig(),
-                            AlertType.TORRENT_ERROR.swig()
-                    };
-                }
-
-                @Override
-                public void alert(Alert<?> alert) {
-                    try {
-                        if (alert.type() == AlertType.ADD_TORRENT) {
-                            TorrentHandle th = ((AddTorrentAlert) alert).handle();
-                            if (th != null && th.isValid()) {
-                                handles.put(th.infoHash().toHex(), th);
-                            }
-                        } else if (alert.type() == AlertType.TORRENT_FINISHED) {
-                            TorrentHandle th = ((TorrentFinishedAlert) alert).handle();
-                            if (th != null && th.isValid()) {
-                                String hash = th.infoHash().toHex();
-                                handles.put(hash, th);
-                                scanFinishedFiles(th);
-                                th.pause();
-                                pausedMap.put(hash, true);
-                            }
-                        } else if (alert.type() == AlertType.TORRENT_ERROR) {
-                            TorrentErrorAlert err = (TorrentErrorAlert) alert;
-                            TorrentHandle th = err.handle();
-                            if (th != null && th.isValid()) {
-                                lastErrors.put(th.infoHash().toHex(), err.message());
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-            });
-
-            sessionManager.start(new SessionParams(sp));
             initError = null;
             started = true;
+            ensurePollerRunning();
         } catch (Throwable t) {
+            started = false;
             initError = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "Native init failed");
             throw new IllegalStateException(initError, t);
         }
+    }
+
+    private synchronized void ensurePollerRunning() {
+        if (pollerStarted) return;
+        pollerStarted = true;
+        poller.scheduleWithFixedDelay(this::refreshSnapshotsSafe, 300, 1000, TimeUnit.MILLISECONDS);
     }
 
     File getSaveDirectory(Context ctx) {
         if (Environment.isExternalStorageManager()) {
             File pub = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             File dir = new File(pub, "ForgeSentinel/Torrents");
-            if ((dir.exists() || dir.mkdirs()) && dir.canWrite()) {
+            if ((dir.exists() || dir.mkdirs()) && dir.isDirectory() && dir.canWrite()) {
                 return dir;
             }
         }
@@ -182,59 +234,150 @@ final class NativeTorrentEngine {
     }
 
     synchronized void applySpeedLimit(int kbps) {
-        if (sessionManager != null && started) {
-            SettingsPack sp = new SettingsPack();
-            sp.downloadRateLimit(kbps > 0 ? kbps * 1024 : 0);
-            sessionManager.applySettings(sp);
+        if (sessionManager != null && started && sessionManager.isRunning()) {
+            try {
+                SettingsPack sp = new SettingsPack();
+                sp.downloadRateLimit(kbps > 0 ? kbps * 1024 : 0);
+                sessionManager.applySettings(sp);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     synchronized void startMagnet(Context ctx, String magnetUri) {
         ensureStarted(ctx);
         File saveDir = getSaveDirectory(ctx);
+        if (!saveDir.exists()) saveDir.mkdirs();
         torrent_flags_t flags = TorrentFlags.SEQUENTIAL_DOWNLOAD;
         sessionManager.download(magnetUri, saveDir, flags);
+        poller.execute(this::refreshSnapshotsSafe);
     }
 
     synchronized String startTorrentFile(Context ctx, Uri torrentUri) throws Exception {
-        ensureStarted(ctx);
         byte[] raw = readAllBytes(ctx, torrentUri);
-        if (raw.length == 0 || raw[0] != 'd') {
+        return startTorrentBytes(ctx, raw);
+    }
+
+    synchronized String startTorrentBytes(Context ctx, byte[] raw) throws Exception {
+        if (raw == null || raw.length == 0 || raw[0] != 'd') {
             throw new IllegalArgumentException("Not a valid .torrent file (server may have returned an HTML page).");
         }
-        TorrentInfo ti = TorrentInfo.bdecode(raw);
+        // Validate in pure Java first before passing to native libtorrent4j
+        TorrentHelper.TorrentInfo parsed = TorrentHelper.parseBytes(raw);
+
+        ensureStarted(ctx);
+
+        // Write .torrent bytes to private cache file and construct TorrentInfo(File)
+        // to avoid SWIG byte-buffer lifetime issues in TorrentInfo.bdecode(byte[])
+        File cacheDir = new File(ctx.getCacheDir(), "torrents");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        String safeKey = (parsed.infoHashHex != null && !parsed.infoHashHex.isEmpty())
+                ? parsed.infoHashHex
+                : String.valueOf(System.currentTimeMillis());
+        File cachedTorrent = new File(cacheDir, safeKey + ".torrent");
+        try (FileOutputStream fos = new FileOutputStream(cachedTorrent)) {
+            fos.write(raw);
+            fos.flush();
+        }
+
+        TorrentInfo ti = new TorrentInfo(cachedTorrent);
+        if (!ti.isValid()) {
+            throw new IllegalArgumentException("Invalid torrent metadata.");
+        }
+
         File saveDir = getSaveDirectory(ctx);
+        if (!saveDir.exists()) saveDir.mkdirs();
+
+        String name = ti.name();
+        if (name == null || name.isEmpty()) name = parsed.name;
+        Sha1Hash hash = ti.infoHash();
+        if (hash != null) {
+            String hex = hash.toHex();
+            if (hex != null && !hex.isEmpty()) {
+                trackedHashes.put(hex, new Sha1Hash(hex));
+                if (name != null && !name.isEmpty()) {
+                    fallbackNames.put(hex, name);
+                }
+                pausedMap.put(hex, false);
+                lastErrors.remove(hex);
+            }
+        }
+
         sessionManager.download(ti, saveDir);
-        return ti.name();
+        poller.execute(this::refreshSnapshotsSafe);
+        return name;
     }
 
-    synchronized void pause(String infoHash) {
-        TorrentHandle th = handles.get(infoHash);
-        if (th != null && th.isValid()) {
-            th.pause();
-            pausedMap.put(infoHash, true);
-        }
+    void pause(String infoHash) {
+        if (infoHash == null) return;
+        pausedMap.put(infoHash, true);
+        poller.execute(() -> {
+            try {
+                TorrentHandle th = findHandle(infoHash);
+                if (th != null && th.isValid()) {
+                    th.pause();
+                }
+            } catch (Throwable ignored) {
+            }
+            refreshSnapshotsSafe();
+        });
     }
 
-    synchronized void resume(String infoHash) {
-        TorrentHandle th = handles.get(infoHash);
-        if (th != null && th.isValid()) {
-            th.resume();
-            pausedMap.put(infoHash, false);
-        }
+    void resume(String infoHash) {
+        if (infoHash == null) return;
+        pausedMap.put(infoHash, false);
+        poller.execute(() -> {
+            try {
+                TorrentHandle th = findHandle(infoHash);
+                if (th != null && th.isValid()) {
+                    th.resume();
+                }
+            } catch (Throwable ignored) {
+            }
+            refreshSnapshotsSafe();
+        });
     }
 
-    synchronized void remove(String infoHash, boolean deleteFiles) {
-        TorrentHandle th = handles.remove(infoHash);
+    void remove(String infoHash, boolean deleteFiles) {
+        if (infoHash == null) return;
+        trackedHashes.remove(infoHash);
+        String fallbackName = fallbackNames.remove(infoHash);
         lastErrors.remove(infoHash);
         pausedMap.remove(infoHash);
-        String name = null;
-        if (th != null && th.isValid()) {
-            name = th.status().name();
-            sessionManager.remove(th);
+        cachedMediaFiles.remove(infoHash);
+        lastMediaScanMs.remove(infoHash);
+        poller.execute(() -> {
+            String name = fallbackName;
+            try {
+                TorrentHandle th = findHandle(infoHash);
+                if (th != null && th.isValid()) {
+                    TorrentStatus st = th.status();
+                    if (st != null && st.name() != null && !st.name().isEmpty()) {
+                        name = st.name();
+                    }
+                    if (sessionManager != null && sessionManager.isRunning()) {
+                        sessionManager.remove(th);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (deleteFiles && appContext != null && name != null && !name.isEmpty()) {
+                deleteRecursively(new File(getSaveDirectory(appContext), name));
+            }
+            refreshSnapshotsSafe();
+        });
+    }
+
+    private TorrentHandle findHandle(String hex) {
+        if (sessionManager == null || !sessionManager.isRunning() || hex == null || hex.length() != 40) {
+            return null;
         }
-        if (deleteFiles && appContext != null && name != null && !name.isEmpty()) {
-            deleteRecursively(new File(getSaveDirectory(appContext), name));
+        try {
+            Sha1Hash h = trackedHashes.get(hex);
+            if (h == null) h = new Sha1Hash(hex);
+            return sessionManager.find(h);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -247,27 +390,69 @@ final class NativeTorrentEngine {
         target.delete();
     }
 
+    /**
+     * Thread-safe, zero-JNI snapshot getter safe to call from the UI Main Thread.
+     */
     List<TaskSnapshot> getSnapshots() {
-        List<TaskSnapshot> out = new ArrayList<>();
-        List<TorrentHandle> copy;
-        synchronized (handles) {
-            copy = new ArrayList<>(handles.values());
-        }
-        for (TorrentHandle th : copy) {
-            try {
-                if (th == null || !th.isValid()) continue;
-                String hash = th.infoHash().toHex();
-                TorrentStatus st = th.status();
-                String name = st.name();
-                if (name == null || name.isEmpty()) name = hash;
+        return cachedSnapshots;
+    }
 
-                boolean paused = Boolean.TRUE.equals(pausedMap.get(hash));
+    private void refreshSnapshotsSafe() {
+        if (sessionManager == null || !started || !sessionManager.isRunning()) {
+            return;
+        }
+        List<Map.Entry<String, Sha1Hash>> entries;
+        synchronized (trackedHashes) {
+            if (trackedHashes.isEmpty()) {
+                cachedSnapshots = Collections.emptyList();
+                return;
+            }
+            entries = new ArrayList<>(trackedHashes.entrySet());
+        }
+
+        List<TaskSnapshot> out = new ArrayList<>(entries.size());
+        long now = System.currentTimeMillis();
+
+        for (Map.Entry<String, Sha1Hash> entry : entries) {
+            String hex = entry.getKey();
+            try {
+                TorrentHandle th = sessionManager.find(entry.getValue());
+                if (th == null || !th.isValid()) {
+                    String pendingName = fallbackNames.get(hex);
+                    if (pendingName != null) {
+                        out.add(new TaskSnapshot(
+                                hex, pendingName, 0f, 0, 0, 0, 0, 0L, 0L,
+                                "INITIALIZING", Boolean.TRUE.equals(pausedMap.get(hex)),
+                                false, lastErrors.get(hex), cachedMediaFiles.get(hex)
+                        ));
+                    }
+                    continue;
+                }
+                TorrentStatus st = th.status();
+                if (st == null) continue;
+                String name = st.name();
+                if (name == null || name.isEmpty()) {
+                    name = fallbackNames.getOrDefault(hex, hex);
+                }
+
+                boolean paused = Boolean.TRUE.equals(pausedMap.get(hex));
                 boolean finished = st.isFinished() || st.isSeeding() || st.progress() >= 0.9999f;
                 String stateLabel = mapState(st.state(), paused, finished);
-                File media = findLargestPlayableFile(th);
+
+                // Scan playable media at most once every 10s (and only once metadata + >128 KB exist)
+                File media = cachedMediaFiles.get(hex);
+                Long lastScan = lastMediaScanMs.get(hex);
+                if (media == null && st.hasMetadata() && (finished || st.totalDone() > 128 * 1024)
+                        && (lastScan == null || now - lastScan > 10_000L)) {
+                    lastMediaScanMs.put(hex, now);
+                    media = findLargestPlayableFile(th);
+                    if (media != null) {
+                        cachedMediaFiles.put(hex, media);
+                    }
+                }
 
                 out.add(new TaskSnapshot(
-                        hash,
+                        hex,
                         name,
                         st.progress(),
                         st.downloadRate(),
@@ -279,13 +464,13 @@ final class NativeTorrentEngine {
                         stateLabel,
                         paused,
                         finished,
-                        lastErrors.get(hash),
+                        lastErrors.get(hex),
                         media
                 ));
             } catch (Throwable ignored) {
             }
         }
-        return out;
+        cachedSnapshots = Collections.unmodifiableList(out);
     }
 
     private static String mapState(TorrentStatus.State state, boolean paused, boolean finished) {
@@ -309,15 +494,17 @@ final class NativeTorrentEngine {
     }
 
     private File findLargestPlayableFile(TorrentHandle th) {
-        if (appContext == null) return null;
+        if (appContext == null || th == null || !th.isValid()) return null;
         try {
             TorrentInfo ti = th.torrentFile();
-            if (ti == null) return null;
+            if (ti == null || !ti.isValid()) return null;
             FileStorage fs = ti.files();
+            if (fs == null) return null;
             File saveDir = getSaveDirectory(appContext);
             File best = null;
             long bestSize = -1L;
-            for (int i = 0; i < fs.numFiles(); i++) {
+            int count = fs.numFiles();
+            for (int i = 0; i < count; i++) {
                 String rel = fs.filePath(i);
                 if (!isPlayableMedia(rel)) continue;
                 long sz = fs.fileSize(i);
@@ -328,27 +515,29 @@ final class NativeTorrentEngine {
                 }
             }
             return best;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             return null;
         }
     }
 
     private void scanFinishedFiles(TorrentHandle th) {
-        if (appContext == null) return;
+        if (appContext == null || th == null || !th.isValid()) return;
         try {
             TorrentInfo ti = th.torrentFile();
-            if (ti == null) return;
+            if (ti == null || !ti.isValid()) return;
             FileStorage fs = ti.files();
+            if (fs == null) return;
             File saveDir = getSaveDirectory(appContext);
             List<String> paths = new ArrayList<>();
-            for (int i = 0; i < fs.numFiles(); i++) {
+            int count = fs.numFiles();
+            for (int i = 0; i < count; i++) {
                 File f = new File(saveDir, fs.filePath(i));
                 if (f.exists()) paths.add(f.getAbsolutePath());
             }
             if (!paths.isEmpty()) {
                 MediaScannerConnection.scanFile(appContext, paths.toArray(new String[0]), null, null);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 

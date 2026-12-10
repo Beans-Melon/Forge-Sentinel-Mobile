@@ -413,8 +413,13 @@ public class DownloadManagerActivity extends Activity {
         if (name.isEmpty()) {
             name = URLUtil.guessFileName(url, null, null);
         }
-        if ("Torrent".equals(selectedFormat) && !name.toLowerCase(Locale.US).endsWith(".torrent")) {
-            name += ".torrent";
+        boolean isTorrentUrl = "Torrent".equals(selectedFormat)
+                || lower.split("[?#]", 2)[0].endsWith(".torrent")
+                || name.toLowerCase(Locale.US).endsWith(".torrent");
+        if (isTorrentUrl) {
+            // Fetch .torrent metadata directly in-app and start the native swarm without leaving FS Download
+            startTorrentFromUrl(url);
+            return;
         }
         activeName = name;
 
@@ -541,6 +546,70 @@ public class DownloadManagerActivity extends Activity {
         startNativeTorrent(torrentUri);
     }
 
+    private void startTorrentFromUrl(String url) {
+        activeTorrentMode = true;
+        running = true;
+        segmentView.reset();
+        segmentView.setAnimationPaused(false);
+        startBtn.setEnabled(false);
+        pauseBtn.setEnabled(true);
+        pauseBtn.setText("Pause");
+        transferActions.setVisibility(View.VISIBLE);
+        statusText.setText("Fetching .torrent metadata…");
+        String cookie = url.equals(browserDownloadUrl) ? activeCookie : null;
+        String referer = url.equals(browserDownloadUrl) ? activeReferer : null;
+        executor.execute(() -> {
+            try {
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(20000);
+                conn.setRequestProperty("User-Agent", dlPro.getUserAgent());
+                if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+                if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 400) {
+                    throw new java.io.IOException("HTTP " + code + " fetching .torrent");
+                }
+                byte[] raw;
+                try (java.io.InputStream in = conn.getInputStream();
+                     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        if (n > 4 * 1024 * 1024 - out.size()) {
+                            throw new java.io.IOException("Torrent metadata exceeds 4 MiB.");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    raw = out.toByteArray();
+                } finally {
+                    conn.disconnect();
+                }
+                String tName = NativeTorrentEngine.getInstance().startTorrentBytes(getApplicationContext(), raw);
+                DownloadHistory.add(getApplicationContext(), tName != null ? tName : "Torrent", url,
+                        "Downloading via FS Torrent Engine", true);
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    statusText.setText("Active: " + (tName != null ? tName : "Torrent Swarm"));
+                    renderHistory();
+                    renderNativeTorrents();
+                });
+            } catch (Throwable e) {
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    activeTorrentMode = false;
+                    running = false;
+                    startBtn.setEnabled(true);
+                    transferActions.setVisibility(View.GONE);
+                    String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    statusText.setText("Torrent start failed: " + msg);
+                    Toast.makeText(this, "Could not start torrent: " + msg, Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
     private void startNativeTorrent(Uri torrentUri) {
         activeTorrentMode = true;
         running = true;
@@ -553,28 +622,39 @@ public class DownloadManagerActivity extends Activity {
         statusText.setText("Starting torrent swarm in FS Download System…");
         executor.execute(() -> {
             try {
-                String tName = NativeTorrentEngine.getInstance().startTorrentFile(this, torrentUri);
-                DownloadHistory.add(this, tName != null ? tName : "Torrent", torrentUri.toString(),
+                String tName = NativeTorrentEngine.getInstance().startTorrentFile(getApplicationContext(), torrentUri);
+                DownloadHistory.add(getApplicationContext(), tName != null ? tName : "Torrent", torrentUri.toString(),
                         "Downloading via FS Torrent Engine", true);
                 handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     statusText.setText("Active: " + (tName != null ? tName : "Torrent Swarm"));
                     renderHistory();
                     renderNativeTorrents();
                 });
             } catch (Throwable e) {
                 handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     activeTorrentMode = false;
                     running = false;
                     startBtn.setEnabled(true);
                     transferActions.setVisibility(View.GONE);
-                    statusText.setText("Torrent start failed: " + e.getMessage());
-                    Toast.makeText(this, "Could not start torrent: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                    statusText.setText("Torrent start failed: " + msg);
+                    Toast.makeText(this, "Could not start torrent: " + msg, Toast.LENGTH_LONG).show();
                 });
             }
         });
     }
 
     private void renderNativeTorrents() {
+        if (nativeTorrentsContainer == null || isFinishing() || isDestroyed()) return;
+        try {
+            renderNativeTorrentsInternal();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void renderNativeTorrentsInternal() {
         if (nativeTorrentsContainer == null) return;
         List<NativeTorrentEngine.TaskSnapshot> tasks = NativeTorrentEngine.getInstance().getSnapshots();
         if (activeTorrentMode && !tasks.isEmpty()) {

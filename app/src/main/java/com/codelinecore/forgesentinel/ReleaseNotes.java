@@ -16,6 +16,10 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(74, "0.74", List.of(
+                    new Change("Fixed", "FS Download torrent crash & window redirect when starting a .torrent download — eliminated UI-thread libtorrent4j JNI calls, replaced transient Alert TorrentHandle references with Sha1Hash background polling, validated .torrent bytes in pure Java before loading via cached TorrentInfo(File), and enabled legacy jniLibs packaging for libjlibtorrent.so."),
+                    new Change("Improved", "Starting a .torrent URL in FS Download now fetches metadata and launches the torrent swarm directly in-app without kicking you out to Android's external Save File picker.")
+            )),
             new Release(73, "0.73", List.of(
                     new Change("Fixed", "FS Calendar Widget 'Can't show content' error at maximum / full-screen widget sizes — switched to SizeMode.Single, reduced Binder IPC bitmap footprint to <720 KB, and removed redundant per-cell PendingIntents."),
                     new Change("Added", "Applied the full-height spanning FS Calendar Month Grid format (with continuous multi-day event bars, full-color emojis, ‹ / › month arrows, Today reset, and + Quick-Add pill) to the Calendar tab of the FS All-in-One Hub Widget.")
