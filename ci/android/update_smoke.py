@@ -261,6 +261,7 @@ def browser_viewport_smoke(candidate, candidate_version):
         adb("shell", "input", "swipe", str(x), str(top + int(height * start)),
             str(x), str(top + int(height * end)), "420")
 
+    click("Tools", package=SMOKE_PACKAGE)
     click("FS Browser", exact=False, swipe=True, package=SMOKE_PACKAGE)
     with Fixture(candidate, candidate_version):
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
