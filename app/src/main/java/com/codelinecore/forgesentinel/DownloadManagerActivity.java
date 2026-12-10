@@ -674,7 +674,10 @@ public class DownloadManagerActivity extends Activity {
         List<NativeTorrentEngine.TaskSnapshot> tasks = NativeTorrentEngine.getInstance().getSnapshots();
         NativeTorrentEngine.TaskSnapshot active = activeTorrent(tasks);
         if (active != null) {
-            pauseBtn.setText(active.paused ? "Resume" : "Pause");
+            boolean saving = "SAVING FILES".equals(active.stateLabel);
+            pauseBtn.setEnabled(!saving);
+            cancelBtn.setEnabled(!saving);
+            pauseBtn.setText("SAVE FAILED".equals(active.stateLabel) ? "Retry save" : active.paused ? "Resume" : "Pause");
             segmentView.setAnimationPaused(active.paused || active.finished);
             segmentView.updateTorrent(active.pieces);
             segmentView.setContentDescription(torrentPieceLabel(active.pieces));
@@ -682,7 +685,8 @@ public class DownloadManagerActivity extends Activity {
                     + (active.totalBytes > 0 ? " / " + MobileTools.formatSize(active.totalBytes) : "");
             statusText.setText(active.name + " · " + sizeStr
                     + " · ↓ " + MobileTools.formatSize(active.downloadRate) + "/s · "
-                    + active.peers + " peers · " + torrentPieceLabel(active.pieces));
+                    + active.peers + " peers · " + torrentPieceLabel(active.pieces)
+                    + (saving ? " · Saving files…" : active.error == null ? "" : " · " + active.error));
             if (active.finished) {
                 activeTorrentHash = null;
                 activeTorrentMode = false;
@@ -730,7 +734,9 @@ public class DownloadManagerActivity extends Activity {
                 UiTheme.add(this, card, UiTheme.text(this, "Error: " + t.error, 11, UiTheme.RED, false), 6);
             }
 
-            Button pauseResumeBtn = UiTheme.compactButton(this, t.paused ? "Resume" : "Pause", () -> {
+            boolean saving = "SAVING FILES".equals(t.stateLabel);
+            String action = "SAVE FAILED".equals(t.stateLabel) ? "Retry save" : t.paused ? "Resume" : "Pause";
+            Button pauseResumeBtn = UiTheme.compactButton(this, action, () -> {
                 if (t.paused) NativeTorrentEngine.getInstance().resume(t.infoHash);
                 else NativeTorrentEngine.getInstance().pause(t.infoHash);
                 renderNativeTorrents();
@@ -750,6 +756,9 @@ public class DownloadManagerActivity extends Activity {
                         .setNegativeButton("Cancel", null)
                         .show();
             });
+
+            pauseResumeBtn.setEnabled(!saving && !t.finished);
+            removeBtn.setEnabled(!saving);
 
             if (t.playableMediaFile != null) {
                 Button playBtn = UiTheme.primaryButton(this, "Play in FS Media Player", () -> {
