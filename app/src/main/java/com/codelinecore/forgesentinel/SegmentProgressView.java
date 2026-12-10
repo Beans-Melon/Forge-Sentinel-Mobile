@@ -9,7 +9,7 @@ import android.view.View;
 import android.view.animation.LinearInterpolator;
 
 /**
- * Custom 32-segment Forge Sentinel progress view with stacked color-coded bars
+ * Forge Sentinel progress view with stacked color-coded bars
  * (idle slate, pulsing Forge Orange active segments, emerald completed segments)
  * and smooth 60fps shimmer animation.
  */
@@ -31,6 +31,7 @@ public class SegmentProgressView extends View {
     private final Paint errorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
 
+    private int visibleSegments = SEGMENT_COUNT;
     private float animPhase = 0f;
     private ValueAnimator animator;
     private boolean animationPaused;
@@ -50,6 +51,8 @@ public class SegmentProgressView extends View {
     }
 
     public void reset() {
+        visibleSegments = SEGMENT_COUNT;
+        setContentDescription(null);
         for (int i = 0; i < SEGMENT_COUNT; i++) {
             progress[i] = 0f;
             states[i] = STATE_IDLE;
@@ -58,7 +61,21 @@ public class SegmentProgressView extends View {
         invalidate();
     }
 
+    void updateTorrent(TorrentPieceProgress pieces) {
+        visibleSegments = pieces.groupCount();
+        boolean anyActive = false;
+        for (int i = 0; i < visibleSegments; i++) {
+            progress[i] = pieces.fraction(i);
+            states[i] = progress[i] == 1f ? STATE_DONE : pieces.isActive(i) ? STATE_ACTIVE : STATE_IDLE;
+            anyActive |= states[i] == STATE_ACTIVE;
+        }
+        if (anyActive) startAnimation();
+        else stopAnimation();
+        invalidate();
+    }
+
     public void updateSegments(float[] segProgress, int[] segStates) {
+        visibleSegments = SEGMENT_COUNT;
         boolean anyActive = false;
         for (int i = 0; i < SEGMENT_COUNT; i++) {
             if (segProgress != null && i < segProgress.length) {
@@ -80,6 +97,7 @@ public class SegmentProgressView extends View {
     }
 
     public void setOverallPercent(int percent) {
+        visibleSegments = SEGMENT_COUNT;
         float scaled = (Math.max(0, Math.min(100, percent)) / 100f) * SEGMENT_COUNT;
         boolean anyActive = percent > 0 && percent < 100;
         for (int i = 0; i < SEGMENT_COUNT; i++) {
@@ -160,18 +178,17 @@ public class SegmentProgressView extends View {
         super.onDraw(canvas);
         float w = getWidth();
         float h = getHeight();
-        if (w <= 0 || h <= 0) return;
+        if (w <= 0 || h <= 0 || visibleSegments == 0) return;
 
-        // 2 stacked rows of 16 segments each = 32 crisp segments with animated pulse
-        int cols = 16;
-        int rows = 2;
-        float gapX = UiTheme.dp(getContext(), 3);
+        int cols = Math.min(16, visibleSegments);
+        int rows = (visibleSegments + cols - 1) / cols;
+        float gapX = Math.min(UiTheme.dp(getContext(), 3), w / (2 * cols));
         float gapY = UiTheme.dp(getContext(), 4);
         float cellW = (w - gapX * (cols - 1)) / cols;
         float cellH = (h - gapY * (rows - 1)) / rows;
         float radius = UiTheme.dp(getContext(), 3);
 
-        for (int i = 0; i < SEGMENT_COUNT; i++) {
+        for (int i = 0; i < visibleSegments; i++) {
             int row = i / cols;
             int col = i % cols;
             float left = col * (cellW + gapX);
@@ -196,7 +213,7 @@ public class SegmentProgressView extends View {
                 float fillH = cellH * p;
                 rect.set(left, bottom - fillH, right, bottom);
                 float wave = (float) (0.5 + 0.5 * Math.sin((animPhase * 2.0 * Math.PI) + (i * 0.45)));
-                activePaint.setAlpha(wave > 0.55f ? 255 : 205);
+                activePaint.setAlpha(state == STATE_ACTIVE && wave <= 0.55f ? 205 : 255);
                 if (fillH > 0) canvas.drawRoundRect(rect, radius, radius, activePaint);
             }
         }
