@@ -16,7 +16,6 @@ import android.webkit.URLUtil;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -79,6 +78,7 @@ public class DownloadManagerActivity extends Activity {
 
     private boolean running;
     private boolean activeTorrentMode;
+    private String activeTorrentHash;
     private boolean choosingDestination;
     private String browserDownloadUrl = "";
     private String activeUrl = "";
@@ -171,10 +171,9 @@ public class DownloadManagerActivity extends Activity {
         startBtn = UiTheme.primaryButton(this, "Start Download", this::onStartClick);
         cancelBtn = UiTheme.secondaryButton(this, "Cancel", () -> {
             if (activeTorrentMode) {
-                List<NativeTorrentEngine.TaskSnapshot> snaps = NativeTorrentEngine.getInstance().getSnapshots();
-                if (!snaps.isEmpty()) {
-                    NativeTorrentEngine.getInstance().remove(snaps.get(snaps.size() - 1).infoHash, false);
-                }
+                if (activeTorrentHash == null) return;
+                NativeTorrentEngine.getInstance().remove(activeTorrentHash, false);
+                activeTorrentHash = null;
                 activeTorrentMode = false;
                 running = false;
                 startBtn.setEnabled(true);
@@ -189,9 +188,9 @@ public class DownloadManagerActivity extends Activity {
         });
         pauseBtn = UiTheme.secondaryButton(this, "Pause", () -> {
             if (activeTorrentMode) {
-                List<NativeTorrentEngine.TaskSnapshot> snaps = NativeTorrentEngine.getInstance().getSnapshots();
-                if (snaps.isEmpty()) return;
-                NativeTorrentEngine.TaskSnapshot last = snaps.get(snaps.size() - 1);
+                NativeTorrentEngine.TaskSnapshot last = activeTorrent(
+                        NativeTorrentEngine.getInstance().getSnapshots());
+                if (last == null) return;
                 if (last.paused) {
                     NativeTorrentEngine.getInstance().resume(last.infoHash);
                     pauseBtn.setText("Pause");
@@ -354,23 +353,12 @@ public class DownloadManagerActivity extends Activity {
     private void proceedWithStart(String url) {
         String lower = url.toLowerCase(Locale.US);
         if (lower.startsWith("magnet:")) {
-            activeTorrentMode = true;
-            running = true;
-            segmentView.reset();
-            segmentView.setAnimationPaused(false);
-            startBtn.setEnabled(false);
-            pauseBtn.setEnabled(true);
-            pauseBtn.setText("Pause");
-            transferActions.setVisibility(View.VISIBLE);
-            statusText.setText("Connecting magnet metadata & peers…");
+            beginTorrent("Connecting magnet metadata & peers…");
             executor.execute(() -> {
                 try {
-                    NativeTorrentEngine.getInstance().startMagnet(this, url);
-                    handler.post(() -> {
-                        DownloadHistory.add(this, "Magnet Download", url, "Downloading via FS Torrent Engine", true);
-                        renderHistory();
-                        renderNativeTorrents();
-                    });
+                    NativeTorrentEngine.StartedTorrent started =
+                            NativeTorrentEngine.getInstance().startMagnet(this, url);
+                    recordStartedTorrent(started, url);
                 } catch (Throwable e) {
                     handler.post(() -> {
                         activeTorrentMode = false;
@@ -495,6 +483,7 @@ public class DownloadManagerActivity extends Activity {
         running = true;
         SegmentedDownloader.TransferControl control = new SegmentedDownloader.TransferControl();
         transfer = control;
+        cancelBtn.setEnabled(true);
         segmentView.reset();
         segmentView.setAnimationPaused(false);
         startBtn.setEnabled(false);
@@ -547,15 +536,7 @@ public class DownloadManagerActivity extends Activity {
     }
 
     private void startTorrentFromUrl(String url) {
-        activeTorrentMode = true;
-        running = true;
-        segmentView.reset();
-        segmentView.setAnimationPaused(false);
-        startBtn.setEnabled(false);
-        pauseBtn.setEnabled(true);
-        pauseBtn.setText("Pause");
-        transferActions.setVisibility(View.VISIBLE);
-        statusText.setText("Fetching .torrent metadata…");
+        beginTorrent("Fetching .torrent metadata…");
         String cookie = url.equals(browserDownloadUrl) ? activeCookie : null;
         String referer = url.equals(browserDownloadUrl) ? activeReferer : null;
         executor.execute(() -> {
@@ -586,15 +567,9 @@ public class DownloadManagerActivity extends Activity {
                 } finally {
                     conn.disconnect();
                 }
-                String tName = NativeTorrentEngine.getInstance().startTorrentBytes(getApplicationContext(), raw);
-                DownloadHistory.add(getApplicationContext(), tName != null ? tName : "Torrent", url,
-                        "Downloading via FS Torrent Engine", true);
-                handler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    statusText.setText("Active: " + (tName != null ? tName : "Torrent Swarm"));
-                    renderHistory();
-                    renderNativeTorrents();
-                });
+                NativeTorrentEngine.StartedTorrent started =
+                        NativeTorrentEngine.getInstance().startTorrentBytes(getApplicationContext(), raw);
+                recordStartedTorrent(started, url);
             } catch (Throwable e) {
                 handler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -611,26 +586,12 @@ public class DownloadManagerActivity extends Activity {
     }
 
     private void startNativeTorrent(Uri torrentUri) {
-        activeTorrentMode = true;
-        running = true;
-        segmentView.reset();
-        segmentView.setAnimationPaused(false);
-        startBtn.setEnabled(false);
-        pauseBtn.setEnabled(true);
-        pauseBtn.setText("Pause");
-        transferActions.setVisibility(View.VISIBLE);
-        statusText.setText("Starting torrent swarm in FS Download System…");
+        beginTorrent("Starting torrent swarm in FS Download System…");
         executor.execute(() -> {
             try {
-                String tName = NativeTorrentEngine.getInstance().startTorrentFile(getApplicationContext(), torrentUri);
-                DownloadHistory.add(getApplicationContext(), tName != null ? tName : "Torrent", torrentUri.toString(),
-                        "Downloading via FS Torrent Engine", true);
-                handler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    statusText.setText("Active: " + (tName != null ? tName : "Torrent Swarm"));
-                    renderHistory();
-                    renderNativeTorrents();
-                });
+                NativeTorrentEngine.StartedTorrent started =
+                        NativeTorrentEngine.getInstance().startTorrentFile(getApplicationContext(), torrentUri);
+                recordStartedTorrent(started, torrentUri.toString());
             } catch (Throwable e) {
                 handler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -646,6 +607,60 @@ public class DownloadManagerActivity extends Activity {
         });
     }
 
+    private void beginTorrent(String message) {
+        activeTorrentMode = true;
+        activeTorrentHash = null;
+        running = true;
+        segmentView.updateTorrent(TorrentPieceProgress.EMPTY);
+        segmentView.setContentDescription(null);
+        segmentView.setAnimationPaused(false);
+        startBtn.setEnabled(false);
+        pauseBtn.setEnabled(false);
+        cancelBtn.setEnabled(false);
+        pauseBtn.setText("Pause");
+        transferActions.setVisibility(View.VISIBLE);
+        statusText.setText(message);
+    }
+
+    private void recordStartedTorrent(NativeTorrentEngine.StartedTorrent started, String source) {
+        DownloadHistory.add(getApplicationContext(), started.name(), source, "Downloading via FS Torrent Engine", true);
+        handler.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            activeTorrentHash = started.infoHash();
+            pauseBtn.setEnabled(true);
+            cancelBtn.setEnabled(true);
+            renderHistory();
+            renderNativeTorrents();
+        });
+    }
+
+    private NativeTorrentEngine.TaskSnapshot activeTorrent(List<NativeTorrentEngine.TaskSnapshot> tasks) {
+        if (!activeTorrentMode || activeTorrentHash == null) return null;
+        for (NativeTorrentEngine.TaskSnapshot task : tasks) {
+            if (activeTorrentHash.equals(task.infoHash)) return task;
+        }
+        return null;
+    }
+
+    private static String torrentPieceLabel(TorrentPieceProgress pieces) {
+        if (pieces.pieceCount == 0) return "Waiting for piece map";
+        return pieces.verifiedCount + "/" + pieces.pieceCount + " pieces verified · "
+                + pieces.groupCount() + (pieces.groupCount() == 1 ? " segment" : " segments");
+    }
+
+    private void removeTorrent(String hash, boolean deleteFiles) {
+        NativeTorrentEngine.getInstance().remove(hash, deleteFiles);
+        if (activeTorrentMode && hash.equals(activeTorrentHash)) {
+            activeTorrentHash = null;
+            activeTorrentMode = false;
+            running = false;
+            startBtn.setEnabled(true);
+            transferActions.setVisibility(View.GONE);
+            segmentView.reset();
+            statusText.setText("Torrent removed.");
+        }
+    }
+
     private void renderNativeTorrents() {
         if (nativeTorrentsContainer == null || isFinishing() || isDestroyed()) return;
         try {
@@ -657,30 +672,25 @@ public class DownloadManagerActivity extends Activity {
     private void renderNativeTorrentsInternal() {
         if (nativeTorrentsContainer == null) return;
         List<NativeTorrentEngine.TaskSnapshot> tasks = NativeTorrentEngine.getInstance().getSnapshots();
-        if (activeTorrentMode && !tasks.isEmpty()) {
-            NativeTorrentEngine.TaskSnapshot active = tasks.get(tasks.size() - 1);
-            float[] segP = new float[SegmentedDownloader.SEGMENTS];
-            int[] segS = new int[SegmentedDownloader.SEGMENTS];
-            float scaled = Math.max(0f, Math.min(1f, active.progress)) * SegmentedDownloader.SEGMENTS;
-            for (int i = 0; i < SegmentedDownloader.SEGMENTS; i++) {
-                float p = Math.max(0f, Math.min(1f, scaled - i));
-                segP[i] = p;
-                segS[i] = p >= 0.999f ? SegmentProgressView.STATE_DONE
-                        : (p > 0f ? SegmentProgressView.STATE_ACTIVE : SegmentProgressView.STATE_IDLE);
-            }
-            segmentView.updateSegments(segP, segS);
+        NativeTorrentEngine.TaskSnapshot active = activeTorrent(tasks);
+        if (active != null) {
+            pauseBtn.setText(active.paused ? "Resume" : "Pause");
+            segmentView.setAnimationPaused(active.paused || active.finished);
+            segmentView.updateTorrent(active.pieces);
+            segmentView.setContentDescription(torrentPieceLabel(active.pieces));
             String sizeStr = MobileTools.formatSize(active.downloadedBytes)
                     + (active.totalBytes > 0 ? " / " + MobileTools.formatSize(active.totalBytes) : "");
             statusText.setText(active.name + " · " + sizeStr
                     + " · ↓ " + MobileTools.formatSize(active.downloadRate) + "/s · "
-                    + active.peers + " peers");
+                    + active.peers + " peers · " + torrentPieceLabel(active.pieces));
             if (active.finished) {
+                activeTorrentHash = null;
                 activeTorrentMode = false;
                 running = false;
                 startBtn.setEnabled(true);
                 transferActions.setVisibility(View.GONE);
                 segmentView.finishTransfer(true, false);
-                statusText.setText("Completed " + active.name + " (" + sizeStr + ")");
+                statusText.setText("Completed " + active.name + " (" + sizeStr + ") · " + torrentPieceLabel(active.pieces));
             }
         }
         nativeTorrentsContainer.removeAllViews();
@@ -698,10 +708,12 @@ public class DownloadManagerActivity extends Activity {
             hdr.addView(nameTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             UiTheme.add(this, card, hdr, 6);
 
-            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            bar.setMax(1000);
-            bar.setProgress(Math.round(Math.max(0f, Math.min(1f, t.progress)) * 1000f));
-            UiTheme.add(this, card, bar, 4);
+            if (t.pieces.groupCount() > 0) {
+                SegmentProgressView bar = new SegmentProgressView(this);
+                bar.setAnimationPaused(true);
+                bar.updateTorrent(t.pieces);
+                UiTheme.add(this, card, bar, 4);
+            }
 
             String pct = String.format(Locale.US, "%.1f%%", t.progress * 100f);
             String sizeStr = MobileTools.formatSize(t.downloadedBytes)
@@ -710,6 +722,9 @@ public class DownloadManagerActivity extends Activity {
                     + " · ↓ " + MobileTools.formatSize(t.downloadRate) + "/s"
                     + " · Peers " + t.peers + " (Seeds " + t.seeds + ")";
             UiTheme.add(this, card, UiTheme.text(this, stats, 11, UiTheme.TEXT_MUTED, false), 6);
+
+            UiTheme.add(this, card, UiTheme.text(this, torrentPieceLabel(t.pieces), 11,
+                    UiTheme.TEXT_MUTED, false), 6);
 
             if (t.error != null && !t.error.isEmpty()) {
                 UiTheme.add(this, card, UiTheme.text(this, "Error: " + t.error, 11, UiTheme.RED, false), 6);
@@ -725,11 +740,11 @@ public class DownloadManagerActivity extends Activity {
                         .setTitle("Remove Torrent")
                         .setMessage("Remove " + t.name + "?")
                         .setPositiveButton("Remove & Delete Files", (d, w) -> {
-                            NativeTorrentEngine.getInstance().remove(t.infoHash, true);
+                            removeTorrent(t.infoHash, true);
                             renderNativeTorrents();
                         })
                         .setNeutralButton("Remove Only", (d, w) -> {
-                            NativeTorrentEngine.getInstance().remove(t.infoHash, false);
+                            removeTorrent(t.infoHash, false);
                             renderNativeTorrents();
                         })
                         .setNegativeButton("Cancel", null)
