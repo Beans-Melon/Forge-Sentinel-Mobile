@@ -3,6 +3,7 @@ package com.codelinecore.forgesentinel;
 import org.json.JSONException;
 import org.junit.Test;
 
+import java.net.URI;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -49,6 +50,32 @@ public class FsTubeSearchTest {
     @Test
     public void acceptsEmptyResultsFromARecognizableSearchResponse() throws JSONException {
         assertTrue(FsTubeSearch.parseResults("var ytInitialData = {\"contents\":{\"items\":[]}};").isEmpty());
+    }
+
+    @Test
+    public void readsEscapedMobileSearchData() throws JSONException {
+        String html = "var ytInitialData = '"
+                + "\\x7b\\x22contents\\x22:{\\x22videoWithContextRenderer\\x22:{"
+                + "\\x22videoId\\x22:\\x22" + VIDEO_ID + "\\x22,"
+                + "\\x22headline\\x22:{\\x22simpleText\\x22:\\x22NASA\\x27s Artemis\\x22},"
+                + "\\x22shortBylineText\\x22:{\\x22simpleText\\x22:\\x22NASA\\x22}}}}';";
+        assertEquals(List.of(new FsTubeSearch.Video(VIDEO_ID, "NASA's Artemis", "NASA")),
+                FsTubeSearch.parseResults(html));
+    }
+
+    @Test(expected = JSONException.class)
+    public void rejectsMalformedMobileSearchData() throws JSONException {
+        FsTubeSearch.parseResults("var ytInitialData = '\\xXX';");
+    }
+
+    @Test
+    public void followsOnlyOfficialHttpsSearchRedirects() {
+        URI original = URI.create("https://www.youtube.com/results?search_query=NASA");
+        URI mobile = URI.create("https://m.youtube.com/results?search_query=NASA");
+        assertEquals(mobile, FsTubeSearch.searchRedirect(original, mobile.toString()));
+        assertNull(FsTubeSearch.searchRedirect(original, "https://consent.youtube.com/results"));
+        assertNull(FsTubeSearch.searchRedirect(original, "http://m.youtube.com/results"));
+        assertNull(FsTubeSearch.searchRedirect(original, "https://m.youtube.com/sign-in"));
     }
 
     @Test(expected = JSONException.class)
