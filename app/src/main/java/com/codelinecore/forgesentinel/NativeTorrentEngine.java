@@ -145,7 +145,7 @@ final class NativeTorrentEngine {
                                     if (h != null) {
                                         String hex = h.toHex();
                                         if (hex != null && !hex.isEmpty()) {
-                                            trackedHashes.put(hex, new Sha1Hash(hex));
+                                            trackedHashes.put(hex, h);
                                         }
                                     }
                                 }
@@ -156,7 +156,7 @@ final class NativeTorrentEngine {
                                     if (h != null) {
                                         String hex = h.toHex();
                                         if (hex != null && !hex.isEmpty()) {
-                                            trackedHashes.put(hex, new Sha1Hash(hex));
+                                            trackedHashes.put(hex, h);
                                             pausedMap.put(hex, true);
                                             File media = findLargestPlayableFile(th);
                                             if (media != null) cachedMediaFiles.put(hex, media);
@@ -294,7 +294,7 @@ final class NativeTorrentEngine {
         if (hash != null) {
             String hex = hash.toHex();
             if (hex != null && !hex.isEmpty()) {
-                trackedHashes.put(hex, new Sha1Hash(hex));
+                trackedHashes.put(hex, hash);
                 if (name != null && !name.isEmpty()) {
                     fallbackNames.put(hex, name);
                 }
@@ -340,7 +340,7 @@ final class NativeTorrentEngine {
 
     void remove(String infoHash, boolean deleteFiles) {
         if (infoHash == null) return;
-        trackedHashes.remove(infoHash);
+        final Sha1Hash hashObj = trackedHashes.remove(infoHash);
         String fallbackName = fallbackNames.remove(infoHash);
         lastErrors.remove(infoHash);
         pausedMap.remove(infoHash);
@@ -349,15 +349,14 @@ final class NativeTorrentEngine {
         poller.execute(() -> {
             String name = fallbackName;
             try {
-                TorrentHandle th = findHandle(infoHash);
+                TorrentHandle th = (hashObj != null && sessionManager != null && sessionManager.isRunning())
+                        ? sessionManager.find(hashObj) : null;
                 if (th != null && th.isValid()) {
                     TorrentStatus st = th.status();
                     if (st != null && st.name() != null && !st.name().isEmpty()) {
                         name = st.name();
                     }
-                    if (sessionManager != null && sessionManager.isRunning()) {
-                        sessionManager.remove(th);
-                    }
+                    sessionManager.remove(th);
                 }
             } catch (Throwable ignored) {
             }
@@ -369,12 +368,12 @@ final class NativeTorrentEngine {
     }
 
     private TorrentHandle findHandle(String hex) {
-        if (sessionManager == null || !sessionManager.isRunning() || hex == null || hex.length() != 40) {
+        if (sessionManager == null || !sessionManager.isRunning() || hex == null || hex.isEmpty()) {
             return null;
         }
         try {
             Sha1Hash h = trackedHashes.get(hex);
-            if (h == null) h = new Sha1Hash(hex);
+            if (h == null) return null;
             return sessionManager.find(h);
         } catch (Throwable ignored) {
             return null;
