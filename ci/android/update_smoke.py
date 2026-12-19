@@ -97,6 +97,20 @@ def click(label, **kwargs):
     tap(locate(label, **kwargs))
 
 
+def reveal(header, label):
+    """Expand a collapsed Overview drawer (v0.54+) until label is tappable."""
+    def visible():
+        node = find(label)
+        if node is None:
+            return None
+        bounds = [int(n) for n in re.findall(r"\d+", node.attrib.get("bounds", ""))]
+        return node if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1] else None
+
+    if visible() is None:
+        click(header, exact=False, swipe=True)
+    return locate(label, swipe=True)
+
+
 def version(package):
     result = adb("shell", "dumpsys", "package", package)
     code = re.search(r"\bversionCode=(\d+)", result)
@@ -376,7 +390,7 @@ def update_smoke(previous, candidate, build_tools, report):
     assert version(SMOKE_PACKAGE) == (old[1], old[2])
     overview(SMOKE_PACKAGE, old[2])
 
-    setting = locate(SETTING, swipe=True)
+    setting = reveal("BACKGROUND MONITOR", SETTING)
     original = setting.attrib["checked"]
     tap(setting)
     changed = locate(SETTING).attrib["checked"]
@@ -401,7 +415,7 @@ def update_smoke(previous, candidate, build_tools, report):
             # Grant the emulator's per-source install permission. The installer confirmation
             # is still required and is clicked through the Android UI below.
             adb("shell", "appops", "set", SMOKE_PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
-            click("Check for updates", swipe=True)
+            tap(reveal("APP UPDATES", "Check for updates"))
             wait_for("GitHub-compatible metadata request", lambda: fixture.api in fixture.requests)
             assert fixture.path not in fixture.requests, "APK downloaded before Update was tapped"
             print("PASS Update button discovered candidate metadata.", flush=True)
@@ -425,7 +439,7 @@ def update_smoke(previous, candidate, build_tools, report):
     overview(SMOKE_PACKAGE, new[2])
     assert_bookmark()
     overview(SMOKE_PACKAGE, new[2])
-    assert locate(SETTING, swipe=True).attrib["checked"] == changed, "Setting changed during update"
+    assert reveal("BACKGROUND MONITOR", SETTING).attrib["checked"] == changed, "Setting changed during update"
     print("PASS installed candidate retained the bookmark and setting.", flush=True)
     report["in_app_update"] = {"status": "passed", "previous": old[2], "candidate": new[2],
                                "bookmark_retained": True, "setting_retained": True,
