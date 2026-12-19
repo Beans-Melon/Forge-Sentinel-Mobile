@@ -16,6 +16,9 @@ final class ReleaseNotes {
 
     // Add each shipped version here so upgrades that skip releases show the intervening changes.
     private static final List<Release> HISTORY = List.of(
+            new Release(78, "0.78", List.of(
+                    new Change("Fixed", "FS Browser keeps the webpage directly below the panel and expands the page as the panel hides on scroll.")
+            )),
             new Release(77, "0.77", List.of(
                     new Change("Fixed", "Restored the sharp, resize-aware FS Calendar widget and the calendar panel in the All-in-One Hub."),
                     new Change("Improved", "Magnet downloads can fetch pieces out of order. FS Download shows up to 32 progress segments based on the pieces verified by the torrent engine."),

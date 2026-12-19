@@ -30,7 +30,6 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -73,7 +72,7 @@ public class BrowserActivity extends Activity {
     private LinearLayout browserMenuDrawer;
     private LinearLayout topChromeContainer;
     private boolean topChromeRolledUp;
-    private float topChromeHiddenFraction;
+    private BrowserViewportLayout browserViewport;
     private ValueAnimator topChromeAnimator;
     private AlertDialog browserHandoffDialog;
 
@@ -91,12 +90,8 @@ public class BrowserActivity extends Activity {
 
         getWindow().setDecorFitsSystemWindows(false);
 
-        FrameLayout rootFrame = new FrameLayout(this);
-        rootFrame.setBackgroundColor(UiTheme.BG);
-
         topChromeContainer = UiTheme.vertical(this);
         topChromeContainer.setBackgroundColor(UiTheme.BG);
-        topChromeContainer.setElevation(UiTheme.dp(this, 6));
         LinearLayout root = topChromeContainer;
 
         // Top Navigation & Feature Bar
@@ -381,12 +376,15 @@ public class BrowserActivity extends Activity {
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
                 promptSave32Segment(url, URLUtil.guessFileName(url, contentDisposition, mimeType), mimeType));
 
+        browserViewport = new BrowserViewportLayout(this, topChromeContainer, webView);
+        browserViewport.setBackgroundColor(UiTheme.BG);
+
         final int scrollThresholdPx = UiTheme.dp(this, 16);
         final int minScrollPx = UiTheme.dp(this, 32);
         final int[] scrollDistance = {0};
         webView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
             if (topChromeAnimator != null && topChromeAnimator.isRunning()) return;
-            WindowInsets insets = rootFrame.getRootWindowInsets();
+            WindowInsets insets = browserViewport.getRootWindowInsets();
             if (urlInput.hasFocus() && insets != null && insets.isVisible(WindowInsets.Type.ime())) return;
 
             int delta = scrollY - oldScrollY;
@@ -426,23 +424,15 @@ public class BrowserActivity extends Activity {
             return false;
         });
 
-        rootFrame.addView(webView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        rootFrame.addView(topChromeContainer, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-        topChromeContainer.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (b - t != oldB - oldT) applyChromeViewport();
-        });
-
-        rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
+        browserViewport.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets safe = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             return WindowInsets.CONSUMED;
         });
 
-        setContentView(rootFrame);
-        rootFrame.requestApplyInsets();
+        setContentView(browserViewport);
+        browserViewport.requestApplyInsets();
         applyTopChromeOffset();
 
         String initialUrl = getIntent() != null ? getIntent().getStringExtra(EXTRA_OPEN_URL) : null;
@@ -477,28 +467,12 @@ public class BrowserActivity extends Activity {
     private void animateTopPanel(boolean hide) {
         topChromeRolledUp = hide;
         if (topChromeAnimator != null) topChromeAnimator.cancel();
-        topChromeContainer.setVisibility(View.VISIBLE);
-        topChromeAnimator = ValueAnimator.ofFloat(topChromeHiddenFraction, hide ? 1f : 0f);
+        topChromeAnimator = ValueAnimator.ofFloat(browserViewport.getHiddenFraction(), hide ? 1f : 0f);
         topChromeAnimator.setDuration(220L);
         topChromeAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
-        topChromeAnimator.addUpdateListener(animation -> {
-            topChromeHiddenFraction = (Float) animation.getAnimatedValue();
-            applyChromeViewport();
-        });
+        topChromeAnimator.addUpdateListener(animation ->
+                browserViewport.setHiddenFraction((float) animation.getAnimatedValue()));
         topChromeAnimator.start();
-    }
-
-    private void applyChromeViewport() {
-        int height = topChromeContainer.getHeight();
-        int visibleHeight = Math.round(height * (1f - topChromeHiddenFraction));
-        topChromeContainer.setTranslationY(visibleHeight - height);
-        topChromeContainer.setVisibility(topChromeHiddenFraction >= 1f ? View.INVISIBLE : View.VISIBLE);
-        FrameLayout.LayoutParams page = (FrameLayout.LayoutParams) webView.getLayoutParams();
-        // The WebView owns the remaining native viewport, including for fixed-position site headers.
-        if (page.topMargin != visibleHeight) {
-            page.topMargin = visibleHeight;
-            webView.setLayoutParams(page);
-        }
     }
 
     private void offerBrowserHandoff(String source, boolean forSignIn) {
