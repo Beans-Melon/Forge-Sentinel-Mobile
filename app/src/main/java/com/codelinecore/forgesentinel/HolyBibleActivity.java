@@ -91,6 +91,8 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
     private int savedFilter = 0; // 0=All, 1=Bookmarks, 2=Highlights, 3=Notes
     private String expandedPlanId = "gospels30";
 
+    static final String EXTRA_WIDGET_VERSE = "fs_bible_widget_verse";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -103,7 +105,14 @@ public class HolyBibleActivity extends Activity implements TextToSpeech.OnInitLi
         tts = new TextToSpeech(this, this);
 
         buildShell();
-        renderCurrentTab();
+        int[] target = BibleEngine.parseVerseKey(
+                java.util.Objects.toString(getIntent().getStringExtra(EXTRA_WIDGET_VERSE), ""));
+        if (target != null && target[0] >= 0 && target[0] < BibleEngine.BOOK_NAMES.length
+                && target[1] > 0 && target[1] <= BibleEngine.CHAPTER_COUNTS[target[0]] && target[2] > 0) {
+            jumpTo(target[0], target[1], target[2]);
+        } else {
+            renderCurrentTab();
+        }
     }
 
     @Override
