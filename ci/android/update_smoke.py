@@ -336,15 +336,24 @@ def browser_viewport_smoke(candidate, candidate_version):
             click("Go", package=SMOKE_PACKAGE)
             shown = wait_for("fixed webpage header below visible browser panel", fully_visible, seconds=25)
 
-            swipe(shown, 0.78, 0.38)
-
             def hidden():
                 result = viewport()
                 if result and result[1] is None and result[0][1] < shown[1] and result[0][3] == shown[3]:
                     return result[0]
                 return None
 
-            expanded = wait_for("browser viewport expands when scrolling down", hidden, seconds=15)
+            # Synthetic swipes are flaky in the emulator (run #85 hid the panel but
+            # would not return it; run #86 would not hide it). Retry both gestures.
+            expanded = None
+            for attempt in range(4):
+                swipe(shown, 0.78, 0.38)
+                try:
+                    expanded = wait_for("browser viewport expands when scrolling down",
+                                        hidden, seconds=8)
+                    break
+                except AssertionError:
+                    if attempt == 3:
+                        raise
             # A single synthetic swipe can be swallowed by fling/animation timing in
             # the emulator, and exact bounds equality is brittle. Retry the scroll-up
             # gesture and assert the panel is back (address field visible, webpage
@@ -353,14 +362,14 @@ def browser_viewport_smoke(candidate, candidate_version):
                 result = fully_visible()
                 return result if result is not None and result[1] > expanded[1] else None
 
-            for attempt in range(3):
+            for attempt in range(4):
                 swipe(expanded, 0.35, 0.82)
                 try:
                     wait_for("browser panel returns above webpage when scrolling up",
                              returned, seconds=10)
                     break
                 except AssertionError:
-                    if attempt == 2:
+                    if attempt == 3:
                         raise
         finally:
             adb("reverse", "--remove", f"tcp:{PORT}")
