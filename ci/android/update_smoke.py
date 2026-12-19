@@ -319,22 +319,47 @@ def browser_viewport_smoke(candidate, candidate_version):
         x = (page[0] + page[2]) // 2
         top, height = page[1], page[3] - page[1]
         adb("shell", "input", "swipe", str(x), str(top + int(height * start)),
-            str(x), str(top + int(height * end)), "420")
+            str(x), str(top + int(height * end)), "700")
+
+    def dump(stage, fixture=None):
+        print(f"DIAG viewport failure at {stage}", flush=True)
+        if fixture is not None:
+            print(f"DIAG fixture requests: {fixture.requests}", flush=True)
+        try:
+            for node in hierarchy().iter("node"):
+                text = node.get("text", "")
+                if text or node.get("class") in ("android.webkit.WebView", "android.widget.EditText"):
+                    print(f"DIAG node class={node.get('class')} text={text!r} "
+                          f"bounds={node.get('bounds')} package={node.get('package')}", flush=True)
+        except Exception as exc:
+            print(f"DIAG hierarchy dump failed: {exc}", flush=True)
 
     click("Tools", package=SMOKE_PACKAGE)
     click("FS Browser", exact=False, swipe=True, package=SMOKE_PACKAGE)
-    with Fixture(candidate, candidate_version):
+    with Fixture(candidate, candidate_version) as fixture:
         adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
         try:
             def address_input():
                 return next((n.attrib for n in hierarchy().iter("node")
                              if n.get("class") == "android.widget.EditText"), None)
 
-            tap(ET.Element("node", wait_for("FS Browser address", address_input, seconds=20)))
-            adb("shell", "input", "text", f"http://localhost:{PORT}/browser-viewport")
-            adb("shell", "input", "keyevent", "KEYCODE_BACK")
-            click("Go", package=SMOKE_PACKAGE)
-            shown = wait_for("fixed webpage header below visible browser panel", fully_visible, seconds=25)
+            shown = None
+            for nav_attempt in range(2):
+                tap(ET.Element("node", wait_for("FS Browser address", address_input, seconds=20)))
+                adb("shell", "input", "text", f"http://localhost:{PORT}/browser-viewport")
+                adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                click("Go", package=SMOKE_PACKAGE)
+                try:
+                    shown = wait_for("fixed webpage header below visible browser panel",
+                                     fully_visible, seconds=25)
+                    break
+                except AssertionError:
+                    dump(f"initial header, nav attempt {nav_attempt + 1}", fixture)
+                    if nav_attempt == 1:
+                        raise
+                    overview(SMOKE_PACKAGE, candidate_version)
+                    click("Tools", package=SMOKE_PACKAGE)
+                    click("FS Browser", exact=False, swipe=True, package=SMOKE_PACKAGE)
 
             def hidden():
                 result = viewport()
@@ -353,6 +378,7 @@ def browser_viewport_smoke(candidate, candidate_version):
                     break
                 except AssertionError:
                     if attempt == 3:
+                        dump("panel hide", fixture)
                         raise
             # A single synthetic swipe can be swallowed by fling/animation timing in
             # the emulator, and exact bounds equality is brittle. Retry the scroll-up
@@ -370,6 +396,7 @@ def browser_viewport_smoke(candidate, candidate_version):
                     break
                 except AssertionError:
                     if attempt == 3:
+                        dump("panel return", fixture)
                         raise
         finally:
             adb("reverse", "--remove", f"tcp:{PORT}")
